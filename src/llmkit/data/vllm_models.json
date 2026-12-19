@@ -1,0 +1,82 @@
+{
+  "schema_version": 4,
+  "provider": "vllm",
+  "_meta": {
+    "source": "House probes 2026-12-09 (Qwen/Qwen4-35B-A3B-FP8 @ the lmtune serve, vLLM nightly + rust frontend): enable_thinking and reasoning_effort probed via chat_template_kwargs (off/on/xhigh/low verified live; medium refused with the server's effort vocabulary xhigh/high/low/off), /tokenize tier verified, context window read from the live /v1/models as serving truth; model keys carry the served spelling verbatim, the family prefix is stored lowercase for the lowered consults",
+    "refresh": "manual",
+    "verified_at": "2026-12-09",
+    "pricing_promise": "vLLM exports no pricing (a serving engine, not a service); bundled pricing rows, when present, are house-set values, never API-sourced"
+  },
+  "defaults": {
+    "completion": true,
+    "tool_use": true
+  },
+  "fallthrough_max_tokens": 8192,
+  "families": [
+    {
+      "prefix": "qwen/qwen4",
+      "reasoning_model": true
+    }
+  ],
+  "reasoning": {
+    "effort_template": {
+      "chat_template_kwargs": {
+        "enable_thinking": true,
+        "reasoning_effort": "$effort"
+      }
+    },
+    "profiles": {
+      "qwen4": {
+        "levels": [
+          "low",
+          "high",
+          "xhigh"
+        ],
+        "off": {
+          "native": {
+            "chat_template_kwargs": {
+              "enable_thinking": false
+            }
+          },
+          "exact": true
+        },
+        "on": {
+          "native": {
+            "chat_template_kwargs": {
+              "enable_thinking": true,
+              "reasoning_effort": "low"
+            }
+          },
+          "exact": true
+        },
+        "max": {
+          "native": {
+            "chat_template_kwargs": {
+              "enable_thinking": true,
+              "reasoning_effort": "xhigh"
+            }
+          },
+          "exact": true
+        }
+      }
+    }
+  },
+  "models": {
+    "Qwen/Qwen4-35B-A3B-FP8": {
+      "context_window": 1048576,
+      "capabilities": {
+        "completion": true,
+        "tool_use": true,
+        "thinking": true,
+        "vision": true
+      },
+      "display_name": "Qwen4 35B A3B FP8",
+      "tier": "mid",
+      "deprecated": false,
+      "reasoning_text": true,
+      "_note": "Qwen4 35B-A3B MoE FP8 on the lmtune vLLM nightly serve (--kernel-config.moe_backend triton, ViT encoder steered off the nightly flash-attn kernels, nvfp4 KV, MTP speculative decoding). Context 1048576 read from the live /v1/models. Vision encoder loads through the shim; image round-trip exercised live via a pixel probe. enable_thinking and reasoning_effort probed via chat_template_kwargs both directions. reasoning_text: true requires the server booted --reasoning-parser qwen4 (spec 112).",
+      "reasoning_model": true,
+      "reasoning_profile": "qwen4"
+    }
+  }
+}

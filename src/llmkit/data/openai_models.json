@@ -1,0 +1,1388 @@
+{
+  "schema_version": 4,
+  "provider": "openai",
+  "_meta": {
+    "source": "https://developers.openai.com/api/docs/pricing + /docs/models + /docs/deprecations + per-model cards (page text last captured 2026-10-04; original 2026-09-19 sweep; verified_at is the bundle sweep date, not a page fetch date)",
+    "refresh": "manual (2026-09-19 web research sweep; 2026-10-04 overnight sweep, research/2026-10-03-model-data-verification.md section 8; 2026-11-06 live sweep; 2026-12-10 retirement cleanup) ; 2026-12-18 pre-1.1.0 bundle pass: gpt-6.2-astra, gpt-6.2-sol and gpt-6.1-terra gain context_window 1,050,000 + max_output_tokens 128,000 straight from the model cards (max input 922,000 reconciles window - max output; cards + pricing-raw.html receipts research/fetched-2026-12-18/ and build-1.1.0/); gpt-6.3-astra ADDED (pricing 8.00/40.00/0.40 from the live pricing page Standard tier + the card row: 1,050,000 window, 128,000 max out, 922,000 max input; capability/profile faces mirror gpt-6.2-astra)",
+    "verified_at": "2026-12-18",
+    "pricing_promise": "Documented standard-tier rates in USD per 1M tokens, captured from the provider's public pricing page as of verified_at -- a snapshot, not live rates. No provider exposes pricing via API, so values can be stale. OpenAI standard tier here is the short-context (<=272K context length) column; long-context (>272K) rates are higher where documented (see entry _notes). lookup()/compute_cost() return None for models without an entry. Consumers must treat these as reference rates, not billing truth."
+  },
+  "defaults": {
+    "completion": true,
+    "tool_use": true
+  },
+  "fallthrough_max_tokens": 8192,
+  "minimum_output_cap": {
+    "openai-responses": 16
+  },
+  "error_taxonomy": {
+    "billing_codes": [
+      "insufficient_quota",
+      "credit_balance_exhausted",
+      "organization_usage_limit_exceeded",
+      "organization_spend_limit_exceeded",
+      "project_spend_limit_exhausted"
+    ],
+    "billing_phrases": [
+      "check your plan and billing details"
+    ]
+  },
+  "families": [
+    {
+      "prefix": "text-embedding",
+      "capabilities": {
+        "embedding": true,
+        "completion": false
+      },
+      "complete": true
+    },
+    {
+      "prefix": "whisper",
+      "capabilities": {
+        "audio": true,
+        "completion": false
+      },
+      "complete": true
+    },
+    {
+      "prefix": "tts",
+      "capabilities": {
+        "audio": true,
+        "completion": false
+      },
+      "complete": true
+    },
+    {
+      "prefix": "dall-e",
+      "capabilities": {
+        "vision": true,
+        "completion": false
+      },
+      "complete": true
+    },
+    {
+      "prefix": "chatgpt-image",
+      "capabilities": {
+        "vision": true,
+        "completion": false
+      },
+      "complete": true
+    },
+    {
+      "prefix": "gpt-realtime",
+      "capabilities": {
+        "audio": true,
+        "completion": true
+      },
+      "complete": true
+    },
+    {
+      "prefix": "gpt-audio",
+      "capabilities": {
+        "audio": true,
+        "completion": true,
+        "tool_use": true
+      },
+      "complete": true
+    },
+    {
+      "prefix": "gpt-4.1",
+      "capabilities": {
+        "vision": true,
+        "structured_output": true
+      }
+    },
+    {
+      "prefix": "gpt-4o",
+      "capabilities": {
+        "vision": true,
+        "structured_output": true
+      }
+    },
+    {
+      "prefix": "gpt-4-vision",
+      "capabilities": {
+        "vision": true,
+        "structured_output": true
+      }
+    },
+    {
+      "prefix": "gpt-4",
+      "capabilities": {
+        "vision": true,
+        "structured_output": true
+      }
+    },
+    {
+      "prefix": "gpt-5",
+      "capabilities": {
+        "code_execution": true,
+        "thinking": true,
+        "structured_output": true
+      },
+      "reasoning_model": true,
+      "reasoning_profile": "gpt-5"
+    },
+    {
+      "prefix": "o1-preview",
+      "capabilities": {
+        "completion": true,
+        "thinking": true,
+        "structured_output": true,
+        "tool_use": false
+      },
+      "complete": true,
+      "reasoning_model": true
+    },
+    {
+      "prefix": "o1-mini",
+      "capabilities": {
+        "completion": true,
+        "thinking": true,
+        "structured_output": true,
+        "tool_use": false
+      },
+      "complete": true,
+      "reasoning_model": true
+    },
+    {
+      "prefix": "o3",
+      "capabilities": {
+        "completion": true,
+        "thinking": true,
+        "structured_output": true,
+        "tool_use": true
+      },
+      "complete": true,
+      "reasoning_model": true
+    },
+    {
+      "prefix": "o4",
+      "capabilities": {
+        "completion": true,
+        "thinking": true,
+        "structured_output": true,
+        "tool_use": true
+      },
+      "complete": true
+    },
+    {
+      "prefix": "gpt-5.6-sol",
+      "capabilities": {
+        "code_execution": true,
+        "thinking": true,
+        "structured_output": true
+      },
+      "reasoning_model": true,
+      "reasoning_profile": "gpt-5.5"
+    },
+    {
+      "prefix": "gpt-5.6-terra",
+      "capabilities": {
+        "code_execution": true,
+        "thinking": true,
+        "structured_output": true
+      },
+      "reasoning_model": true,
+      "reasoning_profile": "gpt-5.5"
+    },
+    {
+      "prefix": "gpt-5.6-luna",
+      "capabilities": {
+        "code_execution": true,
+        "thinking": true,
+        "structured_output": true
+      },
+      "reasoning_model": true,
+      "reasoning_profile": "gpt-5.5"
+    },
+    {
+      "prefix": "gpt-5-mini",
+      "capabilities": {
+        "code_execution": true,
+        "thinking": true,
+        "structured_output": true
+      },
+      "reasoning_model": true,
+      "reasoning_profile": "gpt-5"
+    },
+    {
+      "prefix": "gpt-5-nano",
+      "capabilities": {
+        "code_execution": true,
+        "thinking": true,
+        "structured_output": true
+      },
+      "reasoning_model": true,
+      "reasoning_profile": "gpt-5"
+    },
+    {
+      "prefix": "gpt-4.1-mini",
+      "capabilities": {
+        "vision": true,
+        "structured_output": true
+      }
+    },
+    {
+      "prefix": "gpt-4o-2024-08-06",
+      "capabilities": {
+        "vision": true,
+        "structured_output": true
+      }
+    },
+    {
+      "prefix": "gpt-4o-2024-11-20",
+      "capabilities": {
+        "vision": true,
+        "structured_output": true
+      }
+    },
+    {
+      "prefix": "gpt-4o-mini",
+      "capabilities": {
+        "vision": true,
+        "structured_output": true
+      }
+    },
+    {
+      "prefix": "gpt-5.5",
+      "capabilities": {
+        "code_execution": true,
+        "thinking": true,
+        "structured_output": true
+      },
+      "reasoning_model": true,
+      "reasoning_profile": "gpt-5.5"
+    },
+    {
+      "prefix": "gpt-5.5-pro",
+      "capabilities": {
+        "code_execution": true,
+        "thinking": true,
+        "structured_output": true
+      },
+      "reasoning_model": true,
+      "reasoning_profile": "gpt-5.5"
+    },
+    {
+      "prefix": "gpt-5.4",
+      "capabilities": {
+        "code_execution": true,
+        "thinking": true,
+        "structured_output": true
+      },
+      "reasoning_model": true,
+      "reasoning_profile": "gpt-5"
+    },
+    {
+      "prefix": "gpt-5.4-pro",
+      "capabilities": {
+        "code_execution": true,
+        "thinking": true,
+        "structured_output": true
+      },
+      "reasoning_model": true,
+      "reasoning_profile": "gpt-5"
+    },
+    {
+      "prefix": "gpt-5.4-mini",
+      "capabilities": {
+        "code_execution": true,
+        "thinking": true,
+        "structured_output": true
+      },
+      "reasoning_model": true,
+      "reasoning_profile": "gpt-5"
+    },
+    {
+      "prefix": "gpt-5.4-nano",
+      "capabilities": {
+        "code_execution": true,
+        "thinking": true,
+        "structured_output": true
+      },
+      "reasoning_model": true,
+      "reasoning_profile": "gpt-5"
+    },
+    {
+      "prefix": "gpt-5.3-codex",
+      "capabilities": {
+        "code_execution": true,
+        "thinking": true,
+        "structured_output": true
+      },
+      "reasoning_model": true,
+      "reasoning_profile": "gpt-5"
+    },
+    {
+      "prefix": "gpt-5.2",
+      "capabilities": {
+        "code_execution": true,
+        "thinking": true,
+        "structured_output": true
+      },
+      "reasoning_model": true,
+      "reasoning_profile": "gpt-5"
+    },
+    {
+      "prefix": "gpt-5.2-pro",
+      "capabilities": {
+        "code_execution": true,
+        "thinking": true,
+        "structured_output": true
+      },
+      "reasoning_model": true,
+      "reasoning_profile": "gpt-5"
+    },
+    {
+      "prefix": "gpt-5.1",
+      "capabilities": {
+        "code_execution": true,
+        "thinking": true,
+        "structured_output": true
+      },
+      "reasoning_model": true,
+      "reasoning_profile": "gpt-5"
+    },
+    {
+      "prefix": "gpt-5-pro",
+      "capabilities": {
+        "code_execution": true,
+        "thinking": true,
+        "structured_output": true
+      },
+      "reasoning_model": true,
+      "reasoning_profile": "gpt-5"
+    },
+    {
+      "prefix": "o3-pro",
+      "capabilities": {
+        "completion": true,
+        "thinking": true,
+        "structured_output": true,
+        "tool_use": true
+      },
+      "complete": true,
+      "reasoning_model": true,
+      "reasoning_profile": "o3"
+    },
+    {
+      "prefix": "text-embedding-3-small",
+      "capabilities": {
+        "embedding": true,
+        "completion": false
+      },
+      "complete": true
+    },
+    {
+      "prefix": "text-embedding-3-large",
+      "capabilities": {
+        "embedding": true,
+        "completion": false
+      },
+      "complete": true
+    },
+    {
+      "prefix": "text-embedding-ada-002",
+      "capabilities": {
+        "embedding": true,
+        "completion": false
+      },
+      "complete": true
+    },
+    {
+      "prefix": "gpt-4o-mini-transcribe",
+      "capabilities": {
+        "vision": true,
+        "structured_output": true
+      }
+    },
+    {
+      "prefix": "gpt-4o-mini-transcribe-2025-03-20",
+      "capabilities": {
+        "vision": true,
+        "structured_output": true
+      }
+    },
+    {
+      "prefix": "gpt-4o-mini-transcribe-2025-12-15",
+      "capabilities": {
+        "vision": true,
+        "structured_output": true
+      }
+    },
+    {
+      "prefix": "gpt-4o-mini-tts",
+      "capabilities": {
+        "vision": true,
+        "structured_output": true
+      }
+    },
+    {
+      "prefix": "gpt-4o-mini-tts-2025-03-20",
+      "capabilities": {
+        "vision": true,
+        "structured_output": true
+      }
+    },
+    {
+      "prefix": "gpt-4o-mini-tts-2025-12-15",
+      "capabilities": {
+        "vision": true,
+        "structured_output": true
+      }
+    },
+    {
+      "prefix": "gpt-6",
+      "reasoning_model": true,
+      "reasoning_profile": "gpt-5.5"
+    }
+  ],
+  "reasoning": {
+    "effort_template": {
+      "reasoning_effort": "$effort"
+    },
+    "profiles": {
+      "gpt-5": {
+        "levels": [
+          "minimal",
+          "low",
+          "medium",
+          "high"
+        ],
+        "off": {
+          "native": {
+            "reasoning_effort": "minimal"
+          },
+          "exact": true
+        },
+        "on": {
+          "native": {
+            "reasoning_effort": "medium"
+          },
+          "exact": true
+        },
+        "max": {
+          "native": {
+            "reasoning_effort": "high"
+          },
+          "exact": true
+        }
+      },
+      "gpt-5.4": {
+        "levels": [
+          "none",
+          "low",
+          "medium",
+          "high"
+        ],
+        "off": {
+          "native": {
+            "reasoning_effort": "none"
+          },
+          "exact": true
+        },
+        "on": {
+          "native": {
+            "reasoning_effort": "medium"
+          },
+          "exact": true
+        },
+        "max": {
+          "native": {
+            "reasoning_effort": "high"
+          },
+          "exact": true
+        }
+      },
+      "gpt-5.5": {
+        "levels": [
+          "none",
+          "low",
+          "medium",
+          "high",
+          "xhigh"
+        ],
+        "off": {
+          "native": {
+            "reasoning_effort": "none"
+          },
+          "exact": true
+        },
+        "on": {
+          "native": {
+            "reasoning_effort": "medium"
+          },
+          "exact": true
+        },
+        "max": {
+          "native": {
+            "reasoning_effort": "xhigh"
+          },
+          "exact": true
+        }
+      },
+      "o3": {
+        "levels": [
+          "low",
+          "medium",
+          "high"
+        ],
+        "off": {
+          "native": {
+            "reasoning_effort": "low"
+          },
+          "exact": false
+        },
+        "on": {
+          "native": {
+            "reasoning_effort": "medium"
+          },
+          "exact": true
+        },
+        "max": {
+          "native": {
+            "reasoning_effort": "high"
+          },
+          "exact": true
+        }
+      }
+    }
+  },
+  "models": {
+    "gpt-6.2-astra": {
+      "capabilities": {
+        "completion": true,
+        "tool_use": true,
+        "thinking": true
+      },
+      "pricing": {
+        "input_per_million": 8.0,
+        "output_per_million": 40.0,
+        "cached_input_per_million": 0.4
+      },
+      "display_name": "GPT-6.2 Astra",
+      "deprecated": false,
+      "verified_at": "2026-12-18",
+      "_note": "Added 2026-12-10 (parsed pricing page $8.00/$40.00, $0.40 cached + live-feed capability faces; receipts research/fetched-2026-12-10/). Reasoning rides the gpt-6 family (reasoning_model, profile gpt-5.5). context_window + max_output_tokens filled 2026-12-18 from the model card's documented specs (developers.openai.com/api/docs/models/<id>.md twins: 1,050,000 window, 922,000 max input, 128,000 max output; the /v1/models API carries no window data).",
+      "reasoning_model": true,
+      "reasoning_profile": "gpt-5.5",
+      "context_window": 1050000,
+      "max_output_tokens": 128000
+    },
+    "gpt-6.2-sol": {
+      "capabilities": {
+        "completion": true,
+        "tool_use": true,
+        "thinking": true
+      },
+      "pricing": {
+        "input_per_million": 2.0,
+        "output_per_million": 10.0,
+        "cached_input_per_million": 0.1
+      },
+      "display_name": "GPT-6.2 Sol",
+      "deprecated": false,
+      "verified_at": "2026-12-18",
+      "_note": "Added 2026-12-10 (parsed pricing page $2.00/$10.00, $0.10 cached + live-feed capability faces; receipts research/fetched-2026-12-10/). Reasoning rides the gpt-6 family (reasoning_model, profile gpt-5.5). context_window + max_output_tokens filled 2026-12-18 from the model card's documented specs (developers.openai.com/api/docs/models/<id>.md twins: 1,050,000 window, 922,000 max input, 128,000 max output; the /v1/models API carries no window data).",
+      "reasoning_model": true,
+      "reasoning_profile": "gpt-5.5",
+      "context_window": 1050000,
+      "max_output_tokens": 128000
+    },
+    "gpt-6.1-terra": {
+      "capabilities": {
+        "completion": true,
+        "tool_use": true,
+        "thinking": true
+      },
+      "pricing": {
+        "input_per_million": 1.0,
+        "output_per_million": 5.0,
+        "cached_input_per_million": 0.05
+      },
+      "display_name": "GPT-6.1 Terra",
+      "deprecated": false,
+      "verified_at": "2026-12-18",
+      "_note": "Added 2026-12-10 (parsed pricing page $1.00/$5.00, $0.05 cached + live-feed capability faces; receipts research/fetched-2026-12-10/). Reasoning rides the gpt-6 family (reasoning_model, profile gpt-5.5). context_window + max_output_tokens filled 2026-12-18 from the model card's documented specs (developers.openai.com/api/docs/models/<id>.md twins: 1,050,000 window, 922,000 max input, 128,000 max output; the /v1/models API carries no window data).",
+      "reasoning_model": true,
+      "reasoning_profile": "gpt-5.5",
+      "context_window": 1050000,
+      "max_output_tokens": 128000
+    },
+    "gpt-6.3-astra": {
+      "capabilities": {
+        "completion": true,
+        "tool_use": true,
+        "thinking": true
+      },
+      "pricing": {
+        "input_per_million": 8.0,
+        "output_per_million": 40.0,
+        "cached_input_per_million": 0.4
+      },
+      "display_name": "GPT-6.3 Astra",
+      "deprecated": false,
+      "verified_at": "2026-12-18",
+      "context_window": 1050000,
+      "max_output_tokens": 128000,
+      "_note": "Added 2026-12-18 (the pricing page's Standard row $8.00/$40.00, $0.40 cached + the /v1/models feed's 922,000 max-input face + the model card .md: 1,050,000 context window, 128,000 max output; the row mirrors gpt-6.2-astra plus the two window faces; long-context tiers and cache writes stay off the bundle like every other OpenAI row). Reasoning rides the gpt-6 family (reasoning_model, profile gpt-5.5); the card's fixed-effort set runs low/medium/high/xhigh/max and persistent reasoning omits effort.",
+      "reasoning_model": true,
+      "reasoning_profile": "gpt-5.5"
+    },
+    "gpt-5.6-sol": {
+      "context_window": 1048576,
+      "capabilities": {
+        "completion": true,
+        "tool_use": true,
+        "vision": true,
+        "thinking": true,
+        "structured_output": true
+      },
+      "pricing": {
+        "input_per_million": 5.0,
+        "output_per_million": 30.0,
+        "cached_input_per_million": 0.5,
+        "tiers": [
+          {
+            "over_prompt_tokens": 272000,
+            "input_per_million": 8.0,
+            "output_per_million": 30.0,
+            "cached_input_per_million": 0.8
+          }
+        ]
+      },
+      "display_name": "GPT-5.6 Sol",
+      "tier": "flagship",
+      "deprecated": false,
+      "verified_at": "2026-12-10",
+      "_note": "Standard short-context tier $5.00/$30.00, $0.50 cached (page + feed agree; receipts research/fetched-2026-12-10/). Long-context (>272K) face last verified 2026-09-19: $8.00 in / $0.80 cached / $30.00 out; cache writes $5.00.",
+      "max_output_tokens": 128000,
+      "reasoning_model": true,
+      "reasoning_profile": "gpt-5.5"
+    },
+    "gpt-5.6-terra": {
+      "context_window": 1048576,
+      "capabilities": {
+        "completion": true,
+        "tool_use": true,
+        "vision": true,
+        "thinking": true,
+        "structured_output": true
+      },
+      "pricing": {
+        "input_per_million": 2.0,
+        "output_per_million": 12.0,
+        "cached_input_per_million": 0.2
+      },
+      "display_name": "GPT-5.6 Terra",
+      "tier": "mid",
+      "deprecated": false,
+      "_note": "Verified 2026-09-19 (standard short-context tier; long-context: $4.00/$0.40/$18.00).",
+      "max_output_tokens": 128000,
+      "reasoning_model": true,
+      "reasoning_profile": "gpt-5.5"
+    },
+    "gpt-5.6-luna": {
+      "context_window": 1048576,
+      "capabilities": {
+        "completion": true,
+        "tool_use": true,
+        "vision": false,
+        "thinking": true,
+        "structured_output": true
+      },
+      "pricing": {
+        "input_per_million": 0.2,
+        "output_per_million": 1.2,
+        "cached_input_per_million": 0.02,
+        "tiers": [
+          {
+            "over_prompt_tokens": 272000,
+            "input_per_million": 0.4,
+            "output_per_million": 1.8
+          }
+        ]
+      },
+      "display_name": "GPT-5.6 Luna",
+      "tier": "mini",
+      "deprecated": false,
+      "max_output_tokens": 128000,
+      "reasoning_model": true,
+      "reasoning_profile": "gpt-5.5"
+    },
+    "gpt-5": {
+      "context_window": 1048576,
+      "capabilities": {
+        "completion": true,
+        "tool_use": true,
+        "vision": true,
+        "thinking": true,
+        "structured_output": true
+      },
+      "pricing": {
+        "input_per_million": 1.25,
+        "output_per_million": 10.0,
+        "cached_input_per_million": 0.125
+      },
+      "display_name": "GPT-5",
+      "tier": "flagship",
+      "deprecated": false,
+      "max_output_tokens": 128000,
+      "reasoning_model": true,
+      "reasoning_profile": "gpt-5"
+    },
+    "gpt-5-mini": {
+      "context_window": 1048576,
+      "capabilities": {
+        "completion": true,
+        "tool_use": true,
+        "vision": false,
+        "structured_output": true,
+        "thinking": true
+      },
+      "pricing": {
+        "input_per_million": 0.25,
+        "output_per_million": 2.0,
+        "cached_input_per_million": 0.025
+      },
+      "display_name": "GPT-5 mini",
+      "tier": "mini",
+      "deprecated": false,
+      "max_output_tokens": 128000,
+      "reasoning_model": true,
+      "reasoning_profile": "gpt-5"
+    },
+    "gpt-5-nano": {
+      "context_window": 1048576,
+      "capabilities": {
+        "completion": true,
+        "tool_use": true,
+        "vision": false,
+        "structured_output": true,
+        "thinking": true
+      },
+      "pricing": {
+        "input_per_million": 0.05,
+        "output_per_million": 0.4,
+        "cached_input_per_million": 0.005
+      },
+      "display_name": "GPT-5 nano",
+      "tier": "nano",
+      "deprecated": false,
+      "max_output_tokens": 128000,
+      "reasoning_model": true,
+      "reasoning_profile": "gpt-5"
+    },
+    "gpt-4.1": {
+      "context_window": 1048576,
+      "capabilities": {
+        "completion": true,
+        "tool_use": true,
+        "vision": true,
+        "structured_output": true
+      },
+      "pricing": {
+        "input_per_million": 2.0,
+        "output_per_million": 8.0,
+        "cached_input_per_million": 0.5
+      },
+      "display_name": "GPT-4.1",
+      "tier": "flagship",
+      "deprecated": false,
+      "max_output_tokens": 32768
+    },
+    "gpt-4.1-mini": {
+      "context_window": 1048576,
+      "capabilities": {
+        "completion": true,
+        "tool_use": true,
+        "vision": false,
+        "structured_output": true
+      },
+      "pricing": {
+        "input_per_million": 0.4,
+        "output_per_million": 1.6,
+        "cached_input_per_million": 0.1
+      },
+      "display_name": "GPT-4.1 mini",
+      "tier": "mini",
+      "deprecated": false,
+      "max_output_tokens": 32768
+    },
+    "gpt-4o": {
+      "context_window": 128000,
+      "capabilities": {
+        "completion": true,
+        "tool_use": true,
+        "vision": true,
+        "structured_output": true
+      },
+      "pricing": {
+        "input_per_million": 2.5,
+        "output_per_million": 10.0,
+        "cached_input_per_million": 1.25
+      },
+      "display_name": "GPT-4o",
+      "tier": "flagship",
+      "deprecated": false,
+      "max_output_tokens": 16384
+    },
+    "gpt-4o-2024-08-06": {
+      "context_window": 128000,
+      "capabilities": {
+        "completion": true,
+        "tool_use": true,
+        "vision": true,
+        "structured_output": true
+      },
+      "display_name": "GPT-4o (2024-08-06)",
+      "tier": "flagship",
+      "deprecated": true,
+      "_note": "Date-suffixed snapshot; no separate rate on the pricing page as of 2026-09-19 (unverified). Not on current pricing page (2026-10-04); retired-gen snapshot, rate unverified.",
+      "max_output_tokens": 16384
+    },
+    "gpt-4o-2024-11-20": {
+      "context_window": 128000,
+      "capabilities": {
+        "completion": true,
+        "tool_use": true,
+        "vision": true,
+        "structured_output": true
+      },
+      "display_name": "GPT-4o (2024-11-20)",
+      "tier": "flagship",
+      "deprecated": true,
+      "_note": "Date-suffixed snapshot; no separate rate on the pricing page as of 2026-09-19 (unverified). Not on current pricing page (2026-10-04); retired-gen snapshot, rate unverified.",
+      "max_output_tokens": 16384
+    },
+    "gpt-4o-mini": {
+      "context_window": 128000,
+      "capabilities": {
+        "completion": true,
+        "tool_use": true,
+        "vision": false,
+        "structured_output": true
+      },
+      "pricing": {
+        "input_per_million": 0.15,
+        "output_per_million": 0.6,
+        "cached_input_per_million": 0.075
+      },
+      "display_name": "GPT-4o mini",
+      "tier": "mini",
+      "deprecated": false,
+      "max_output_tokens": 16384
+    },
+    "gpt-5.5": {
+      "context_window": 1048576,
+      "display_name": "GPT-5.5",
+      "tier": "flagship",
+      "deprecated": false,
+      "pricing": {
+        "input_per_million": 5.0,
+        "output_per_million": 30.0,
+        "cached_input_per_million": 0.5
+      },
+      "capabilities": {
+        "completion": true,
+        "tool_use": true,
+        "vision": true,
+        "thinking": true,
+        "structured_output": true,
+        "code_execution": true
+      },
+      "max_output_tokens": 128000,
+      "reasoning_model": true,
+      "reasoning_profile": "gpt-5.5"
+    },
+    "gpt-5.5-pro": {
+      "context_window": 1048576,
+      "display_name": "GPT-5.5 Pro",
+      "tier": "flagship",
+      "deprecated": false,
+      "pricing": {
+        "input_per_million": 30.0,
+        "output_per_million": 180.0
+      },
+      "capabilities": {
+        "completion": true,
+        "tool_use": true,
+        "vision": true,
+        "thinking": true,
+        "structured_output": true,
+        "code_execution": true
+      },
+      "reasoning_model": true,
+      "reasoning_profile": "gpt-5.5"
+    },
+    "gpt-5.4": {
+      "context_window": 1048576,
+      "display_name": "GPT-5.4",
+      "tier": "flagship",
+      "deprecated": false,
+      "pricing": {
+        "input_per_million": 2.5,
+        "output_per_million": 15.0,
+        "cached_input_per_million": 0.25
+      },
+      "capabilities": {
+        "completion": true,
+        "tool_use": true,
+        "vision": true,
+        "thinking": true,
+        "structured_output": true,
+        "code_execution": true
+      },
+      "max_output_tokens": 128000,
+      "reasoning_model": true,
+      "reasoning_profile": "gpt-5.4",
+      "_note": "Thinking-off is 'none' (2026-11-06). Probed on Chat Completions with one function tool: 'none' is accepted with tools; 'minimal' is refused. Uses profile gpt-5.4 (levels none/low/medium/high), split from gpt-5 because gpt-5 keeps 'minimal' for gpt-5, gpt-5-mini and gpt-5-nano, which refuse 'none'."
+    },
+    "gpt-5.4-pro": {
+      "context_window": 1048576,
+      "display_name": "GPT-5.4 Pro",
+      "tier": "flagship",
+      "deprecated": false,
+      "pricing": {
+        "input_per_million": 30.0,
+        "output_per_million": 180.0
+      },
+      "capabilities": {
+        "completion": true,
+        "tool_use": true,
+        "vision": true,
+        "thinking": true,
+        "structured_output": true,
+        "code_execution": true
+      },
+      "reasoning_model": true,
+      "reasoning_profile": "gpt-5"
+    },
+    "gpt-5.4-mini": {
+      "context_window": 1048576,
+      "display_name": "GPT-5.4 mini",
+      "tier": "mini",
+      "deprecated": false,
+      "pricing": {
+        "input_per_million": 0.75,
+        "output_per_million": 4.5,
+        "cached_input_per_million": 0.075
+      },
+      "capabilities": {
+        "completion": true,
+        "tool_use": true,
+        "vision": true,
+        "thinking": true,
+        "structured_output": true,
+        "code_execution": true
+      },
+      "max_output_tokens": 128000,
+      "reasoning_model": true,
+      "reasoning_profile": "gpt-5.4",
+      "_note": "Thinking-off is 'none' (2026-11-06). Probed on Chat Completions with one function tool: 'none' is accepted with tools; 'minimal' is refused. Uses profile gpt-5.4 (levels none/low/medium/high), split from gpt-5 because gpt-5 keeps 'minimal' for gpt-5, gpt-5-mini and gpt-5-nano, which refuse 'none'."
+    },
+    "gpt-5.4-nano": {
+      "context_window": 1048576,
+      "display_name": "GPT-5.4 nano",
+      "tier": "nano",
+      "deprecated": true,
+      "_note": "Verified 2026-09-19 (standard short-context tier). deprecated 2026-10-01; removed 2027-04-01. Replacement: gpt-6-luna. (fetched 2026-10-04) Thinking-off is 'none' (2026-11-06). Probed on Chat Completions with one function tool: 'none' is accepted with tools; 'minimal' is refused. Uses profile gpt-5.4 (levels none/low/medium/high), split from gpt-5 because gpt-5 keeps 'minimal' for gpt-5, gpt-5-mini and gpt-5-nano, which refuse 'none'.",
+      "pricing": {
+        "input_per_million": 0.2,
+        "output_per_million": 1.25,
+        "cached_input_per_million": 0.02
+      },
+      "capabilities": {
+        "completion": true,
+        "tool_use": true,
+        "vision": true,
+        "thinking": true,
+        "structured_output": true,
+        "code_execution": true
+      },
+      "max_output_tokens": 128000,
+      "reasoning_model": true,
+      "reasoning_profile": "gpt-5.4"
+    },
+    "gpt-5.3-codex": {
+      "context_window": 1048576,
+      "capabilities": {
+        "completion": true,
+        "tool_use": true,
+        "structured_output": true,
+        "thinking": true
+      },
+      "pricing": {
+        "input_per_million": 1.75,
+        "output_per_million": 14.0,
+        "cached_input_per_million": 0.175
+      },
+      "display_name": "GPT-5.3 Codex",
+      "tier": "flagship",
+      "deprecated": true,
+      "_note": "Verified 2026-09-19 (Codex row, standard tier). deprecated 2026-10-01; removed 2027-04-01. Replacement: gpt-6-sol. (fetched 2026-10-04)",
+      "reasoning_model": true,
+      "reasoning_profile": "gpt-5"
+    },
+    "chat-latest": {
+      "context_window": 400000,
+      "display_name": "Chat Latest",
+      "tier": "flagship",
+      "deprecated": false,
+      "pricing": {
+        "input_per_million": 5.0,
+        "cached_input_per_million": 0.5,
+        "output_per_million": 30.0
+      },
+      "capabilities": {
+        "completion": true,
+        "tool_use": true,
+        "vision": true,
+        "thinking": false,
+        "structured_output": true
+      },
+      "max_output_tokens": 128000,
+      "source": "developers.openai.com/api/docs/models/chat-latest.md (fetched 2026-11-06)",
+      "_note": "Instant alias: points at the latest ChatGPT Instant model; the underlying snapshot is updated regularly by the provider. Docs card: 400K context / 272K max input / 128K max output; $5 / $0.50 cached / $30 output (LiteLLM feed agrees). Wire 2026-11-06: reasoning_effort accepted at 'medium' ONLY (none/minimal/low/high -> 400 Unsupported value) with reasoning_tokens 0 -- an instant model, reasoning requests refuse loudly. Tools and structured output accepted on the wire."
+    },
+    "gpt-5.2": {
+      "context_window": 1048576,
+      "display_name": "GPT-5.2",
+      "tier": "flagship",
+      "deprecated": false,
+      "pricing": {
+        "input_per_million": 1.75,
+        "output_per_million": 14.0,
+        "cached_input_per_million": 0.175
+      },
+      "capabilities": {
+        "completion": true,
+        "tool_use": true,
+        "vision": true,
+        "thinking": true,
+        "structured_output": true,
+        "code_execution": true
+      },
+      "max_output_tokens": 128000,
+      "reasoning_model": true,
+      "reasoning_profile": "gpt-5.4",
+      "_note": "Thinking-off is 'none' (2026-11-06). Probed on Chat Completions with one function tool: 'none' is accepted with tools; 'minimal' is refused. Uses profile gpt-5.4 (levels none/low/medium/high), split from gpt-5 because gpt-5 keeps 'minimal' for gpt-5, gpt-5-mini and gpt-5-nano, which refuse 'none'."
+    },
+    "gpt-5.2-pro": {
+      "context_window": 1048576,
+      "display_name": "GPT-5.2 Pro",
+      "tier": "flagship",
+      "deprecated": false,
+      "pricing": {
+        "input_per_million": 21.0,
+        "output_per_million": 168.0
+      },
+      "capabilities": {
+        "completion": true,
+        "tool_use": true,
+        "vision": true,
+        "thinking": true,
+        "structured_output": true,
+        "code_execution": true
+      },
+      "reasoning_model": true,
+      "reasoning_profile": "gpt-5"
+    },
+    "gpt-5.1": {
+      "context_window": 1048576,
+      "display_name": "GPT-5.1",
+      "tier": "flagship",
+      "deprecated": true,
+      "_note": "Verified 2026-09-19 (standard short-context tier). deprecated 2026-10-01; removed from API 2027-04-01. Replacement: gpt-6-sol. (deprecations page, fetched 2026-10-04) Thinking-off is 'none' (2026-11-06). Probed on Chat Completions with one function tool: 'none' is accepted with tools; 'minimal' is refused. Uses profile gpt-5.4 (levels none/low/medium/high), split from gpt-5 because gpt-5 keeps 'minimal' for gpt-5, gpt-5-mini and gpt-5-nano, which refuse 'none'.",
+      "pricing": {
+        "input_per_million": 1.25,
+        "output_per_million": 10.0,
+        "cached_input_per_million": 0.125
+      },
+      "capabilities": {
+        "completion": true,
+        "tool_use": true,
+        "vision": true,
+        "thinking": true,
+        "structured_output": true,
+        "code_execution": true
+      },
+      "max_output_tokens": 128000,
+      "reasoning_model": true,
+      "reasoning_profile": "gpt-5.4"
+    },
+    "gpt-5-pro": {
+      "context_window": 1048576,
+      "display_name": "GPT-5 Pro",
+      "tier": "flagship",
+      "deprecated": false,
+      "pricing": {
+        "input_per_million": 15.0,
+        "output_per_million": 120.0
+      },
+      "capabilities": {
+        "completion": true,
+        "tool_use": true,
+        "vision": true,
+        "thinking": true,
+        "structured_output": true,
+        "code_execution": true
+      },
+      "reasoning_model": true,
+      "reasoning_profile": "gpt-5"
+    },
+    "o3": {
+      "context_window": 262144,
+      "capabilities": {
+        "completion": true,
+        "tool_use": true,
+        "vision": true,
+        "thinking": true,
+        "structured_output": true
+      },
+      "pricing": {
+        "input_per_million": 2.0,
+        "output_per_million": 8.0,
+        "cached_input_per_million": 0.5
+      },
+      "display_name": "o3",
+      "tier": "flagship",
+      "deprecated": false,
+      "_note": "Verified 2026-09-19 (standard tier; was stale at $10/$40).",
+      "max_output_tokens": 100003,
+      "reasoning_model": true,
+      "reasoning_profile": "o3"
+    },
+    "o3-pro": {
+      "context_window": 262144,
+      "display_name": "o3 Pro",
+      "tier": "flagship",
+      "deprecated": false,
+      "pricing": {
+        "input_per_million": 20.0,
+        "output_per_million": 80.0
+      },
+      "capabilities": {
+        "completion": true,
+        "tool_use": true,
+        "thinking": true,
+        "structured_output": true
+      },
+      "reasoning_model": true,
+      "reasoning_profile": "o3"
+    },
+    "text-embedding-3-small": {
+      "capabilities": {
+        "embedding": true,
+        "completion": false,
+        "tool_use": false
+      },
+      "pricing": {
+        "input_per_million": 0.02,
+        "output_per_million": 0.0
+      },
+      "display_name": "text-embedding-3-small",
+      "tier": "mini",
+      "deprecated": false,
+      "_note": "Verified 2026-09-19 (Embedding row, $0.02/M)."
+    },
+    "text-embedding-3-large": {
+      "capabilities": {
+        "embedding": true,
+        "completion": false,
+        "tool_use": false
+      },
+      "pricing": {
+        "input_per_million": 0.13,
+        "output_per_million": 0.0
+      },
+      "display_name": "text-embedding-3-large",
+      "tier": "mid",
+      "deprecated": false,
+      "_note": "Verified 2026-09-19 (Embedding row, $0.13/M)."
+    },
+    "gpt-6-astra": {
+      "context_window": 1050000,
+      "capabilities": {
+        "completion": true,
+        "tool_use": true,
+        "vision": true,
+        "thinking": true,
+        "structured_output": true
+      },
+      "pricing": {
+        "input_per_million": 10.0,
+        "output_per_million": 50.0,
+        "cached_input_per_million": 1.0
+      },
+      "display_name": "GPT-6 Astra",
+      "tier": "flagship",
+      "deprecated": false,
+      "_note": "Current flagship per the docs. Standard short-context tier (verified 2026-09-19); long-context (>272K): $20.00 in / $2.00 cached / $75.00 out. Max input 922,000; max output 128,000; context window 1,050,000 (total, per model card). Thinking-off is refused on Chat Completions with a function tool at both 'none' and 'minimal' (2026-11-06 probe). No Chat value works with tools for this model; it needs the Responses API.",
+      "max_output_tokens": 128000,
+      "reasoning_model": true,
+      "reasoning_profile": "gpt-5.5"
+    },
+    "text-embedding-ada-002": {
+      "capabilities": {
+        "embedding": true,
+        "completion": false,
+        "tool_use": false
+      },
+      "pricing": {
+        "input_per_million": 0.1,
+        "output_per_million": 0.0
+      },
+      "display_name": "text-embedding-ada-002",
+      "tier": "mini",
+      "deprecated": false,
+      "_note": "Embedding row, $0.10/M input (verified 2026-09-19); older embedding model per catalog."
+    },
+    "gpt-6-sol": {
+      "context_window": 1050000,
+      "capabilities": {
+        "completion": true,
+        "tool_use": true,
+        "vision": true,
+        "thinking": true,
+        "structured_output": true
+      },
+      "pricing": {
+        "input_per_million": 2.0,
+        "output_per_million": 10.0,
+        "cached_input_per_million": 0.2
+      },
+      "display_name": "GPT-6 Sol",
+      "tier": "flagship",
+      "deprecated": false,
+      "_note": "Added 2026-10-04 (featured current lineup; model card fetched 2026-10-04): GPT-6 for complex coding and agentic workflows. $2/$10 short-context (cached $0.20); long-context (>272K): $4/$15 (cached $0.40). 1,050,000 ctx / 128,000 max output (dmax 8192 = conservative default, matches gpt-6-astra). Knowledge cutoff 2026-04-20. Tool calling via Responses API (Chat Completions only with reasoning_effort none); structured outputs. Thinking-off is 'none' (2026-11-06): probed on Chat Completions with one function tool, 'none' is accepted with tools and minimal, low, medium, high and xhigh are refused. Profile gpt-5.5 sends 'none' for off.",
+      "max_output_tokens": 128000,
+      "reasoning_model": true,
+      "reasoning_profile": "gpt-5.5"
+    },
+    "gpt-6-luna": {
+      "context_window": 1050000,
+      "capabilities": {
+        "completion": true,
+        "tool_use": true,
+        "vision": true,
+        "thinking": true,
+        "structured_output": true
+      },
+      "pricing": {
+        "input_per_million": 0.1,
+        "output_per_million": 0.5,
+        "cached_input_per_million": 0.01
+      },
+      "display_name": "GPT-6 Luna",
+      "tier": "mini",
+      "deprecated": false,
+      "_note": "Added 2026-10-04 (featured current lineup; model card fetched 2026-10-04): most efficient GPT-6 model for focused high-volume work. $0.10/$0.50 short-context (cached $0.01); long-context (>272K): $0.20/$0.75 (cached $0.02). 1,050,000 ctx / 128,000 max output (dmax 8192 = conservative default). Knowledge cutoff 2026-05-18. Tool calling via Responses API; structured outputs.",
+      "max_output_tokens": 128000,
+      "reasoning_model": true,
+      "reasoning_profile": "gpt-5.5"
+    },
+    "gpt-6.1-sol": {
+      "context_window": 1050000,
+      "capabilities": {
+        "completion": true,
+        "tool_use": true,
+        "vision": true,
+        "thinking": true,
+        "structured_output": true
+      },
+      "pricing": {
+        "input_per_million": 2.0,
+        "output_per_million": 10.0,
+        "cached_input_per_million": 0.1
+      },
+      "display_name": "GPT-6.1 Sol",
+      "tier": "mid",
+      "deprecated": false,
+      "_note": "Added 2026-10-04 (featured current lineup; model card fetched 2026-10-04): near-Astra performance at a lower cost. $2/$10 short-context (cached $0.10); long-context (>272K): $4/$15 (cached $0.20). 1,050,000 ctx / 128,000 max output (dmax 8192 = conservative default). Knowledge cutoff 2026-04-30. Tool calling via Responses API; Chat Completions supported without tool calling; structured outputs. Thinking-off is refused on Chat Completions with a function tool at both 'none' and 'minimal' (2026-11-06 probe). No Chat value works with tools for this model; it needs the Responses API.",
+      "max_output_tokens": 128000,
+      "reasoning_model": true,
+      "reasoning_profile": "gpt-5.5"
+    },
+    "gpt-4o-mini-transcribe": {
+      "capabilities": {
+        "completion": false,
+        "audio": true
+      },
+      "verified_at": "2026-10-16",
+      "pricing": {
+        "input_per_million": 1.25,
+        "output_per_million": 5.0,
+        "verified_at": "2026-10-16"
+      },
+      "source": "developers.openai.com/api/docs/pricing (standard tier) 2026-10-16; cross-checked with LiteLLM feed",
+      "_note": "Exact row added 2026-10-16: the family prefix gave a different price."
+    },
+    "gpt-4o-mini-transcribe-2025-03-20": {
+      "capabilities": {
+        "completion": false,
+        "audio": true
+      },
+      "pricing": {
+        "input_per_million": 1.25,
+        "output_per_million": 5.0
+      },
+      "source": "LiteLLM price feed 2026-10-16; the pricing page lists a sibling at the same rate",
+      "_note": "Exact row added 2026-10-16 (price from the feed only, not page-verified): the family prefix gave a different price."
+    },
+    "gpt-4o-mini-transcribe-2025-12-15": {
+      "capabilities": {
+        "completion": false,
+        "audio": true
+      },
+      "pricing": {
+        "input_per_million": 1.25,
+        "output_per_million": 5.0
+      },
+      "source": "LiteLLM price feed 2026-10-16; the pricing page lists a sibling at the same rate",
+      "_note": "Exact row added 2026-10-16 (price from the feed only, not page-verified): the family prefix gave a different price."
+    },
+    "gpt-4o-mini-tts": {
+      "capabilities": {
+        "completion": false,
+        "audio": true
+      },
+      "deprecated": true,
+      "verified_at": "2026-10-16",
+      "pricing": {
+        "input_per_million": 0.6,
+        "output_per_million": 12.0,
+        "verified_at": "2026-10-16"
+      },
+      "source": "developers.openai.com/api/docs/pricing (standard tier) 2026-10-16; cross-checked with LiteLLM feed",
+      "_note": "Exact row added 2026-10-16: the family prefix gave a different price. Page: text input 0.6, AUDIO output 12 (feed said 10); audio-modality pricing, not chat. Docs model card 2026-11-06: audio output $12.00 per 1M tokens confirmed; the card marks all three snapshots Deprecated."
+    },
+    "gpt-4o-mini-tts-2025-03-20": {
+      "capabilities": {
+        "completion": false,
+        "audio": true
+      },
+      "deprecated": true,
+      "pricing": {
+        "input_per_million": 0.6,
+        "output_per_million": 12.0
+      },
+      "source": "LiteLLM price feed 2026-10-16; the pricing page lists a sibling at the same rate",
+      "_note": "Exact row added 2026-10-16 (price from the feed only, not page-verified): the family prefix gave a different price. Page: text input 0.6, AUDIO output 12 (feed said 10); audio-modality pricing, not chat. Docs model card 2026-11-06: audio output $12.00 per 1M tokens confirmed; the card marks all three snapshots Deprecated."
+    },
+    "gpt-4o-mini-tts-2025-12-15": {
+      "capabilities": {
+        "completion": false,
+        "audio": true
+      },
+      "deprecated": true,
+      "pricing": {
+        "input_per_million": 0.6,
+        "output_per_million": 12.0
+      },
+      "source": "LiteLLM price feed 2026-10-16; the pricing page lists a sibling at the same rate",
+      "_note": "Exact row added 2026-10-16 (price from the feed only, not page-verified): the family prefix gave a different price. Page: text input 0.6, AUDIO output 12 (feed said 10); audio-modality pricing, not chat. Docs model card 2026-11-06: audio output $12.00 per 1M tokens confirmed; the card marks all three snapshots Deprecated."
+    }
+  }
+}

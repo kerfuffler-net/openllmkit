@@ -1,0 +1,37 @@
+llmkit
+Copyright 2026 David Bruzos
+
+Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+Third-party acknowledgements
+
+The bundled model data (src/llmkit/data/*.json) was compiled from the providers'
+public pricing and model pages, and some prices were cross-checked against the
+LiteLLM price feed (https://github.com/BerriAI/litellm), which is available under
+the MIT License, Copyright (c) 2023 Berri AI. No LiteLLM code is included in llmkit.
+
+OpenAI Whisper (https://github.com/openai/whisper), MIT License, Copyright (c) 2022 OpenAI.
+The Whisper log-mel front end and tokenizer helpers in src/llmkit/providers/onnx/ reproduce the
+reference implementation's behavior, and src/llmkit/data/mel_filters.npz is a copy of its mel
+filterbank asset. The MIT License text requires this notice to accompany those portions.
+
+Model weights are not distributed with llmkit. Weights you load through the onnx provider carry their
+own licenses (for example the OpenAI CLIP and Whisper reference code: MIT; the openai/whisper-tiny
+Hugging Face card: Apache-2.0; nomic-embed-text-v1.5: Apache-2.0). Check the card of the exact
+export you use.
+
+Test fixture: tests/fixtures_speech_fox.wav is synthetic speech generated with the Piper TTS engine
+and the LibriTTS voice (dataset licensed CC BY 4.0, https://www.openslr.org/60/).
+
+Speech synthesis (the onnx provider's task:"synthesis" recipes, spec 106)
+renders through the piper engine (piper-tts on PyPI, GPL-3.0-or-later,
+https://github.com/OHF-voice/piper1-gpl) as an optional, lazily-imported
+runtime dependency: llmkit calls it and includes none of it. The bundled
+recipe rows ("ryan", "amy" in data/onnx_models.json) name piper voice
+weights you install yourself under the onnx model_dir; those voices carry
+their own license terms (en_US/ryan-medium's dataset: CC BY-NC-SA 4.0,
+Ryanspeech; en_US/amy-medium rides the mimic3-voices lineage). Check the
+card of the exact voice you load.
+
+Provider and model names (Anthropic, OpenAI, Google, Ollama, and others) are trademarks of their
+owners. llmkit is an independent project and is not affiliated with or endorsed by them.

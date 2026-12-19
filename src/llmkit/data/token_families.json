@@ -1,0 +1,115 @@
+{
+ "version": 1,
+ "features": [
+  "entropy",
+  "zlib",
+  "w2",
+  "alpha",
+  "ws",
+  "dg",
+  "nonascii",
+  "cjk",
+  "words_per_char",
+  "ent2",
+  "cjk2"
+ ],
+ "universal": {
+  "family": "bpe-modern-v1",
+  "mu": [
+   4.814441,
+   0.454529,
+   0.172641,
+   0.697406,
+   0.145476,
+   0.022286,
+   0.059816,
+   0.055539,
+   0.116848,
+   23.441999,
+   0.047773
+  ],
+  "sd": [
+   0.512989,
+   0.178555,
+   0.203147,
+   0.12907,
+   0.048643,
+   0.050495,
+   0.226467,
+   0.211396,
+   0.03413,
+   4.836787,
+   0.194034
+  ],
+  "coef": [
+   -0.30179,
+   0.021272,
+   0.004325,
+   -0.066607,
+   -0.014607,
+   0.022808,
+   -0.687954,
+   0.668886,
+   -0.003726,
+   0.342275,
+   0.132753
+  ],
+  "intercept": 0.305756,
+  "density_clip": [
+   0.01,
+   3.0
+  ],
+  "validation": {
+   "median_pct": 4.8,
+   "p90_pct": 14.1
+  }
+ },
+ "models": {
+  "claude-haiku-4-5": 1.174,
+  "claude-opus-5": 1.551,
+  "gpt-5": 1.006,
+  "gpt-4o-mini": 1.006,
+  "qwen3.8-27b": 1.133,
+  "glm-5.3": 1.112,
+  "kimi-k2.7": 1.09,
+  "gemma4-31b": 1.175,
+  "ergo": 1.318,
+  "glm-5.2": 1.085,
+  "glm-5.3-flash": 1.112,
+  "glm-5.4": 1.112,
+  "kimi-k2.7-code": 1.095,
+  "kimi-k3": 1.266,
+  "minimax-m3.1-flash": 1.672,
+  "minimax-m3": 1.58,
+  "gemini-4-argon": 1.245,
+  "gemini-4-carbon": 1.245,
+  "qwen/qwen4-35b-a3b-fp8": 1.174,
+  "claude-fable-5-2": 1.55,
+  "gemini-nano-banana-3": 1.155,
+  "gpt-6.1-terra": 0.996,
+  "gpt-6.2-astra": 0.996,
+  "gpt-6.2-sol": 0.996
+ },
+ "bounds": {
+  "western": [
+   0.9,
+   1.3
+  ],
+  "cjk": [
+   0.5,
+   1.3
+  ],
+  "emoji": [
+   0.4,
+   1.3
+  ]
+ },
+ "mechanical": {
+  "space_run_chunk": 128,
+  "newline_run_chunk": 8,
+  "punct_run_chunk": 3,
+  "byte_fallback_cost": 3.5,
+  "rare_symbol_cost": 2.0,
+  "digit_chunk": 3
+ }
+}

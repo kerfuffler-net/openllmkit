@@ -1,0 +1,1371 @@
+{
+  "schema_version": 4,
+  "provider": "ollama",
+  "defaults": {
+    "completion": true
+  },
+  "fallthrough_max_tokens": 8192,
+  "error_taxonomy": {
+    "billing_codes": [],
+    "billing_phrases": [
+      "insufficient credit",
+      "insufficient credits"
+    ]
+  },
+  "families": [
+    {
+      "prefix": "qwen3-embedding",
+      "capabilities": {
+        "embedding": true,
+        "completion": false
+      },
+      "complete": true
+    },
+    {
+      "prefix": "mxbai-embed",
+      "capabilities": {
+        "embedding": true,
+        "completion": false
+      },
+      "complete": true
+    },
+    {
+      "prefix": "bge-m3",
+      "capabilities": {
+        "embedding": true,
+        "completion": false
+      },
+      "complete": true
+    },
+    {
+      "prefix": "snowflake-arctic-embed",
+      "capabilities": {
+        "embedding": true,
+        "completion": false
+      },
+      "complete": true
+    },
+    {
+      "prefix": "embeddinggemma",
+      "capabilities": {
+        "embedding": true,
+        "completion": false
+      },
+      "complete": true
+    },
+    {
+      "prefix": "all-minilm",
+      "capabilities": {
+        "embedding": true,
+        "completion": false
+      },
+      "complete": true
+    },
+    {
+      "prefix": "nomic-embed-text",
+      "capabilities": {
+        "embedding": true,
+        "completion": false
+      },
+      "complete": true
+    },
+    {
+      "prefix": "whisper",
+      "capabilities": {
+        "audio": true,
+        "completion": false
+      },
+      "complete": true
+    },
+    {
+      "prefix": "qwen3.5",
+      "capabilities": {
+        "completion": true,
+        "vision": true,
+        "tool_use": true,
+        "thinking": true
+      },
+      "complete": true
+    },
+    {
+      "prefix": "qwen3.8",
+      "capabilities": {
+        "completion": true,
+        "vision": true,
+        "tool_use": true,
+        "thinking": true,
+        "structured_output": true
+      },
+      "complete": true
+    },
+    {
+      "prefix": "qwen3.6",
+      "capabilities": {
+        "completion": true,
+        "vision": true,
+        "tool_use": true,
+        "thinking": true,
+        "structured_output": true
+      },
+      "complete": true
+    },
+    {
+      "prefix": "qwen3-vl",
+      "capabilities": {
+        "completion": true,
+        "vision": true,
+        "tool_use": true,
+        "thinking": true
+      },
+      "complete": true
+    },
+    {
+      "prefix": "qwen3-coder-next",
+      "capabilities": {
+        "completion": true,
+        "tool_use": true
+      },
+      "complete": true
+    },
+    {
+      "prefix": "qwen3-coder",
+      "capabilities": {
+        "completion": true,
+        "tool_use": true
+      },
+      "complete": true
+    },
+    {
+      "prefix": "qwen3",
+      "capabilities": {
+        "completion": true,
+        "tool_use": true,
+        "thinking": true
+      },
+      "complete": true
+    },
+    {
+      "prefix": "qwen2.5vl",
+      "capabilities": {
+        "completion": true,
+        "vision": true,
+        "tool_use": true
+      },
+      "complete": true
+    },
+    {
+      "prefix": "qwen2.5-coder",
+      "capabilities": {
+        "completion": true,
+        "tool_use": true
+      },
+      "complete": true
+    },
+    {
+      "prefix": "qwen2.5",
+      "capabilities": {
+        "completion": true,
+        "tool_use": true
+      },
+      "complete": true
+    },
+    {
+      "prefix": "qwen2",
+      "capabilities": {
+        "completion": true,
+        "tool_use": true
+      },
+      "complete": true
+    },
+    {
+      "prefix": "gemma4",
+      "capabilities": {
+        "completion": true,
+        "vision": true,
+        "tool_use": true,
+        "thinking": true,
+        "audio": true
+      },
+      "complete": true
+    },
+    {
+      "prefix": "gemma3n",
+      "capabilities": {
+        "completion": true,
+        "vision": true,
+        "audio": true
+      },
+      "complete": true
+    },
+    {
+      "prefix": "gemma3",
+      "capabilities": {
+        "completion": true,
+        "vision": true
+      },
+      "complete": true
+    },
+    {
+      "prefix": "ergo",
+      "capabilities": {
+        "completion": true,
+        "tool_use": true,
+        "thinking": true
+      },
+      "complete": true
+    },
+    {
+      "prefix": "glm-5.4",
+      "capabilities": {
+        "completion": true,
+        "vision": true,
+        "tool_use": true,
+        "thinking": true
+      },
+      "complete": true
+    },
+    {
+      "prefix": "glm-5.3-flash",
+      "capabilities": {
+        "completion": true,
+        "vision": true,
+        "tool_use": true,
+        "thinking": true
+      },
+      "complete": true
+    },
+    {
+      "prefix": "glm-5.3",
+      "capabilities": {
+        "completion": true,
+        "tool_use": true,
+        "thinking": true
+      },
+      "complete": true
+    },
+    {
+      "prefix": "glm-5.2",
+      "capabilities": {
+        "completion": true,
+        "tool_use": true,
+        "thinking": true
+      },
+      "complete": true
+    },
+    {
+      "prefix": "glm-5.1",
+      "capabilities": {
+        "completion": true,
+        "tool_use": true,
+        "thinking": true
+      },
+      "complete": true
+    },
+    {
+      "prefix": "glm-4.7-flash",
+      "capabilities": {
+        "completion": true,
+        "tool_use": true,
+        "thinking": true
+      },
+      "complete": true
+    },
+    {
+      "prefix": "glm-ocr",
+      "capabilities": {
+        "completion": true,
+        "vision": true,
+        "tool_use": true
+      },
+      "complete": true
+    },
+    {
+      "prefix": "nemotron-3-super",
+      "capabilities": {
+        "completion": true,
+        "tool_use": true,
+        "thinking": true
+      },
+      "complete": true
+    },
+    {
+      "prefix": "nemotron-3-nano",
+      "capabilities": {
+        "completion": true,
+        "tool_use": true,
+        "thinking": true
+      },
+      "complete": true
+    },
+    {
+      "prefix": "minimax-m3",
+      "max_output_tokens": 131072,
+      "capabilities": {
+        "completion": true,
+        "vision": true,
+        "tool_use": true,
+        "thinking": true
+      },
+      "complete": true
+    },
+    {
+      "prefix": "minimax-m2.7",
+      "capabilities": {
+        "completion": true,
+        "tool_use": true,
+        "thinking": true
+      },
+      "complete": true
+    },
+    {
+      "prefix": "minimax-m3.1-flash",
+      "capabilities": {
+        "completion": true,
+        "vision": true,
+        "tool_use": true,
+        "thinking": true
+      },
+      "complete": true
+    },
+    {
+      "prefix": "kimi-k3",
+      "capabilities": {
+        "completion": true,
+        "vision": true,
+        "tool_use": true,
+        "thinking": true
+      },
+      "complete": true
+    },
+    {
+      "prefix": "kimi-k2.7-code",
+      "capabilities": {
+        "completion": true,
+        "vision": true,
+        "tool_use": true,
+        "thinking": true
+      },
+      "complete": true
+    },
+    {
+      "prefix": "gpt-oss",
+      "capabilities": {
+        "completion": true,
+        "tool_use": true,
+        "thinking": true
+      },
+      "complete": true
+    },
+    {
+      "prefix": "llama3.3",
+      "capabilities": {
+        "completion": true,
+        "tool_use": true
+      },
+      "complete": true
+    },
+    {
+      "prefix": "llama3.2-vision",
+      "capabilities": {
+        "completion": true,
+        "vision": true,
+        "tool_use": true
+      },
+      "complete": true
+    },
+    {
+      "prefix": "llama3.2",
+      "capabilities": {
+        "completion": true,
+        "tool_use": true
+      },
+      "complete": true
+    },
+    {
+      "prefix": "llama3.1",
+      "capabilities": {
+        "completion": true,
+        "tool_use": true
+      },
+      "complete": true
+    },
+    {
+      "prefix": "llama4",
+      "capabilities": {
+        "completion": true,
+        "vision": true,
+        "tool_use": true
+      },
+      "complete": true
+    },
+    {
+      "prefix": "llama3",
+      "capabilities": {
+        "completion": true
+      },
+      "complete": true
+    },
+    {
+      "prefix": "llama2",
+      "capabilities": {
+        "completion": true
+      },
+      "complete": true
+    },
+    {
+      "prefix": "llama",
+      "capabilities": {
+        "completion": true
+      },
+      "complete": true
+    },
+    {
+      "prefix": "mistral-medium-3.5",
+      "capabilities": {
+        "completion": true,
+        "vision": true,
+        "tool_use": true,
+        "thinking": true
+      },
+      "complete": true
+    },
+    {
+      "prefix": "mistral-small3.2",
+      "capabilities": {
+        "completion": true,
+        "vision": true,
+        "tool_use": true
+      },
+      "complete": true
+    },
+    {
+      "prefix": "mistral-small",
+      "capabilities": {
+        "completion": true,
+        "tool_use": true
+      },
+      "complete": true
+    },
+    {
+      "prefix": "mistral-nemo",
+      "capabilities": {
+        "completion": true,
+        "tool_use": true
+      },
+      "complete": true
+    },
+    {
+      "prefix": "mistral",
+      "capabilities": {
+        "completion": true,
+        "tool_use": true
+      },
+      "complete": true
+    },
+    {
+      "prefix": "mixtral",
+      "capabilities": {
+        "completion": true,
+        "tool_use": true
+      },
+      "complete": true
+    },
+    {
+      "prefix": "phi4-reasoning",
+      "capabilities": {
+        "completion": true,
+        "thinking": true
+      },
+      "complete": true
+    },
+    {
+      "prefix": "phi4-mini",
+      "capabilities": {
+        "completion": true,
+        "tool_use": true
+      },
+      "complete": true
+    },
+    {
+      "prefix": "phi4",
+      "capabilities": {
+        "completion": true
+      },
+      "complete": true
+    },
+    {
+      "prefix": "phi3",
+      "capabilities": {
+        "completion": true
+      },
+      "complete": true
+    },
+    {
+      "prefix": "deepseek-r1",
+      "capabilities": {
+        "completion": true,
+        "tool_use": true,
+        "thinking": true
+      },
+      "complete": true
+    },
+    {
+      "prefix": "deepseek-v4-pro",
+      "capabilities": {
+        "completion": true,
+        "tool_use": true,
+        "thinking": true
+      },
+      "complete": true
+    },
+    {
+      "prefix": "deepseek-v3",
+      "capabilities": {
+        "completion": true,
+        "tool_use": true
+      },
+      "complete": true
+    },
+    {
+      "prefix": "deepseek-coder",
+      "capabilities": {
+        "completion": true,
+        "tool_use": true
+      },
+      "complete": true
+    },
+    {
+      "prefix": "deepseek",
+      "capabilities": {
+        "completion": true,
+        "tool_use": true
+      },
+      "complete": true
+    },
+    {
+      "prefix": "codellama",
+      "capabilities": {
+        "completion": true
+      },
+      "complete": true
+    },
+    {
+      "prefix": "command-r-plus",
+      "capabilities": {
+        "completion": true,
+        "tool_use": true
+      },
+      "complete": true
+    },
+    {
+      "prefix": "command-r",
+      "capabilities": {
+        "completion": true,
+        "tool_use": true
+      },
+      "complete": true
+    },
+    {
+      "prefix": "llava",
+      "capabilities": {
+        "completion": true,
+        "vision": true
+      },
+      "complete": true
+    },
+    {
+      "prefix": "minicpm-v",
+      "capabilities": {
+        "completion": true,
+        "vision": true
+      },
+      "complete": true
+    },
+    {
+      "prefix": "mxbai-embed-large",
+      "capabilities": {
+        "embedding": true,
+        "completion": false
+      },
+      "complete": true
+    }
+  ],
+  "reasoning": {
+    "effort_template": {},
+    "default_profile": "think",
+    "profiles": {
+      "think": {
+        "levels": [],
+        "off": {
+          "native": {
+            "think": false
+          },
+          "exact": true
+        },
+        "on": {
+          "native": {
+            "think": true
+          },
+          "exact": true
+        },
+        "max": {
+          "native": {
+            "think": true
+          },
+          "exact": true
+        }
+      }
+    }
+  },
+  "models": {
+    "qwen3.5": {
+      "context_window": 262144,
+      "capabilities": {
+        "completion": true,
+        "vision": true,
+        "tool_use": true,
+        "thinking": true
+      },
+      "_note": "Library 2026-11-06: 24.6M pulls, vision+tools+thinking, 256K context (all tags). Local-only on the pricing page; no cloud rate."
+    },
+    "qwen3.8": {
+      "context_window": 262144,
+      "capabilities": {
+        "completion": true,
+        "vision": true,
+        "tool_use": true,
+        "thinking": true,
+        "structured_output": true
+      },
+      "_note": "Live /api/show 2026-09-21 (qwen3.8:27b-mtp-bf16 / :27b-coding)."
+    },
+    "qwen3.6": {
+      "context_window": 262144,
+      "capabilities": {
+        "completion": true,
+        "vision": true,
+        "tool_use": true,
+        "thinking": true,
+        "structured_output": true
+      },
+      "_note": "Library index 2026-09-21: vision+tools+thinking."
+    },
+    "gemma4": {
+      "context_window": 262144,
+      "capabilities": {
+        "completion": true,
+        "vision": true,
+        "tool_use": true,
+        "thinking": true,
+        "audio": true
+      },
+      "_note": "Library index 2026-09-21: vision+tools+thinking+audio. Live :31b-cloud /api/show 2026-09-21 lists completion/tools/thinking/vision (no audio for that tag); family-level audio retained per the library."
+    },
+    "glm-5.3-flash": {
+      "context_window": 1048576,
+      "capabilities": {
+        "completion": true,
+        "vision": true,
+        "tool_use": true,
+        "thinking": true
+      },
+      "pricing": {
+        "input_per_million": 0.15,
+        "cached_input_per_million": 0.03,
+        "output_per_million": 0.5
+      },
+      "_note": "Live /api/show 2026-11-02 (glm-5.3-flash:cloud; glm5_next.context_length 1048576) -- Z.ai's first natively multimodal GLM (320B total, 18B active). Pricing captured 2026-11-02 from ollama.com/pricing (the transparent per-token model); reference rates, not billing truth."
+    },
+    "glm-5.3": {
+      "context_window": 1048576,
+      "capabilities": {
+        "completion": true,
+        "tool_use": true,
+        "thinking": true
+      },
+      "_note": "Live /api/show 2026-09-21 (glm-5.3:cloud)."
+    },
+    "glm-5.2": {
+      "context_window": 1048576,
+      "capabilities": {
+        "completion": true,
+        "tool_use": true,
+        "thinking": true
+      },
+      "_note": "Live /api/show 2026-09-21 (glm-5.2:cloud)."
+    },
+    "glm-5.1": {
+      "context_window": 131072,
+      "capabilities": {
+        "completion": true,
+        "tool_use": true,
+        "thinking": true
+      },
+      "_note": "Library index 2026-09-21: tools+thinking+cloud."
+    },
+    "glm-4.7-flash": {
+      "context_window": 32768,
+      "capabilities": {
+        "completion": true,
+        "tool_use": true,
+        "thinking": true
+      },
+      "_note": "Library index 2026-09-21: tools+thinking."
+    },
+    "glm-ocr": {
+      "context_window": 32768,
+      "capabilities": {
+        "completion": true,
+        "vision": true,
+        "tool_use": true
+      },
+      "_note": "Library index 2026-09-21: vision+tools."
+    },
+    "nemotron-3-super": {
+      "context_window": 262144,
+      "capabilities": {
+        "completion": true,
+        "tool_use": true,
+        "thinking": true
+      },
+      "pricing": {
+        "input_per_million": 0.015,
+        "output_per_million": 0.6
+      },
+      "_note": "Library 2026-11-06: 3.1M pulls, thinking+tools+cloud, 256K context (:120b/:latest/:cloud). Pricing 2026-11-06 from ollama.com/pricing ($0.015/$0.6 per 1M; cached 0.015)."
+    },
+    "nemotron-3-nano": {
+      "context_window": 1048576,
+      "capabilities": {
+        "completion": true,
+        "tool_use": true,
+        "thinking": true
+      },
+      "pricing": {
+        "input_per_million": 0.06,
+        "output_per_million": 0.24
+      },
+      "_note": "Library 2026-11-06: 987.7K pulls, thinking+tools+cloud. Context: :30b/:latest 1M, :4b 256K (row carries the largest). Pricing 2026-11-06 from ollama.com/pricing ($0.06/$0.24 per 1M; no cached rate listed)."
+    },
+    "ergo": {
+      "context_window": 1048576,
+      "capabilities": {
+        "completion": true,
+        "tool_use": true,
+        "thinking": true
+      },
+      "_note": "Live /api/show + calibration capture 2026-12-10 (ergo:cloud): 1.1B-scale MXFP4 family, ctx 1048576. Think face: think=false and think=true both verified live (true off exists); the think bool is the only honored form."
+    },
+    "glm-5.4": {
+      "context_window": 1048576,
+      "capabilities": {
+        "completion": true,
+        "vision": true,
+        "tool_use": true,
+        "thinking": true
+      },
+      "_note": "Live /api/show + calibration capture 2026-12-10 (glm-5.4:cloud): serve reports context_length 1048576 (under a dotted manifest key). Think face: think=false and think=true verified live (true off); declared low/high/max level strings ignored on the wire (behavior identical to think=false); serve declares thinking default 'max' — think bool only, levels not honored."
+    },
+    "minimax-m3": {
+      "context_window": 512000,
+      "max_output_tokens": 131072,
+      "capabilities": {
+        "completion": true,
+        "vision": true,
+        "tool_use": true,
+        "thinking": true
+      },
+      "_note": "Live /api/show 2026-09-21 (minimax-m3:cloud)."
+    },
+    "minimax-m2.7": {
+      "context_window": 131072,
+      "capabilities": {
+        "completion": true,
+        "tool_use": true,
+        "thinking": true
+      },
+      "_note": "Library index 2026-09-21: tools+thinking+cloud."
+    },
+    "kimi-k3": {
+      "context_window": 1048576,
+      "capabilities": {
+        "completion": true,
+        "vision": true,
+        "tool_use": true,
+        "thinking": true
+      },
+      "pricing": {
+        "input_per_million": 3.0,
+        "cached_input_per_million": 0.3,
+        "output_per_million": 15.0
+      },
+      "_note": "Library 2026-11-06: 117.4K pulls, vision+tools+thinking+cloud, 1M context. Pricing 2026-11-06 from ollama.com/pricing ($3/$0.3/$15 per 1M)."
+    },
+    "minimax-m3.1-flash": {
+      "context_window": 1000000,
+      "capabilities": {
+        "completion": true,
+        "vision": true,
+        "tool_use": true,
+        "thinking": true
+      },
+      "pricing": {
+        "input_per_million": 0.15,
+        "cached_input_per_million": 0.015,
+        "output_per_million": 0.6
+      },
+      "_note": "Library 2026-11-06: 48.5K pulls, vision+tools+thinking+cloud. Context refreshed 2026-12-10: live /api/show reports 1000000 (was 999424). Pricing 2026-11-06 from ollama.com/pricing ($0.15/$0.015/$0.6 per 1M)."
+    },
+    "hy4": {
+      "context_window": 1048576,
+      "capabilities": {
+        "completion": true,
+        "vision": true,
+        "tool_use": true,
+        "thinking": true
+      },
+      "_note": "Live /api/show + chat probes on the served fleet 2026-12-18 (hy4:cloud, the only hy4 tag served): 774B-scale BF16, family hy_v4_vl, context_length 1048576. Think face: think=false and think=true both verified live (message.thinking on true, folded into content on false); the think bool is the only honored form on this stack (matches the 12-10 cloud-fleet calibration). No license string served."
+    },
+    "kimi-k2.7-code": {
+      "context_window": 262144,
+      "capabilities": {
+        "completion": true,
+        "vision": true,
+        "tool_use": true,
+        "thinking": true
+      },
+      "_note": "Live /api/show 2026-09-21 (kimi-k2.7-code:cloud)."
+    },
+    "gpt-oss": {
+      "context_window": 131072,
+      "capabilities": {
+        "completion": true,
+        "tool_use": true,
+        "thinking": true
+      },
+      "_note": "Library 2026-09-21: tools+thinking+cloud; 20b/120b, 128K."
+    },
+    "qwen3": {
+      "context_window": 32768,
+      "capabilities": {
+        "completion": true,
+        "tool_use": true,
+        "thinking": true
+      },
+      "_note": "Library 2026-09-21: tools+thinking. Dense 0.6b-32b / MoE 235b."
+    },
+    "qwen3-coder": {
+      "context_window": 262144,
+      "capabilities": {
+        "completion": true,
+        "tool_use": true
+      },
+      "_note": "Library 2026-09-21: tools; long-context agentic."
+    },
+    "qwen3-coder-next": {
+      "context_window": 262144,
+      "capabilities": {
+        "completion": true,
+        "tool_use": true
+      },
+      "_note": "Library 2026-09-21: tools."
+    },
+    "qwen3-vl": {
+      "context_window": 131072,
+      "capabilities": {
+        "completion": true,
+        "vision": true,
+        "tool_use": true,
+        "thinking": true
+      },
+      "_note": "Library 2026-09-21: vision+tools+thinking."
+    },
+    "nomic-embed-text": {
+      "context_window": 2048,
+      "capabilities": {
+        "embedding": true,
+        "tool_use": false,
+        "completion": false
+      },
+      "_note": "Live /api/show 2026-09-21: embedding-only."
+    },
+    "mxbai-embed-large": {
+      "context_window": 512,
+      "capabilities": {
+        "embedding": true,
+        "tool_use": false,
+        "completion": false
+      },
+      "_note": "Library 2026-09-21: embedding-only. ctx 512 (library tags, re-verified 2026-10-04)."
+    },
+    "bge-m3": {
+      "context_window": 8192,
+      "capabilities": {
+        "embedding": true,
+        "tool_use": false,
+        "completion": false
+      },
+      "_note": "Library 2026-09-21: embedding-only. ctx 8192 (library tags, re-verified 2026-10-04)."
+    },
+    "qwen3-embedding": {
+      "context_window": 40960,
+      "capabilities": {
+        "embedding": true,
+        "tool_use": false,
+        "completion": false
+      },
+      "_note": "Library 2026-09-21: embedding-only. ctx 40960 on latest/4b/8b tags; 0.6b tag 32768 (library, re-verified 2026-10-04)."
+    },
+    "snowflake-arctic-embed": {
+      "context_window": 512,
+      "capabilities": {
+        "embedding": true,
+        "tool_use": false,
+        "completion": false
+      },
+      "_note": "Library 2026-09-21: embedding-only. ctx 512 (latest); 137m tag 2048 (library, re-verified 2026-10-04)."
+    },
+    "embeddinggemma": {
+      "context_window": 2048,
+      "capabilities": {
+        "embedding": true,
+        "tool_use": false,
+        "completion": false
+      },
+      "_note": "Library 2026-09-21: embedding-only. ctx 2048 (library tags, re-verified 2026-10-04)."
+    },
+    "all-minilm": {
+      "context_window": 512,
+      "capabilities": {
+        "embedding": true,
+        "tool_use": false,
+        "completion": false
+      },
+      "_note": "Library 2026-09-21: embedding-only. ctx 512 (library tags, re-verified 2026-10-04)."
+    },
+    "llama3.3": {
+      "context_window": 131072,
+      "capabilities": {
+        "completion": true,
+        "tool_use": true
+      }
+    },
+    "llama3.2": {
+      "context_window": 131072,
+      "capabilities": {
+        "completion": true,
+        "tool_use": true
+      }
+    },
+    "llama3.2-vision": {
+      "context_window": 131072,
+      "capabilities": {
+        "completion": true,
+        "vision": true,
+        "tool_use": true
+      },
+      "_note": "Library 2026-09-21: vision (11b/90b image reasoning)."
+    },
+    "llama3.1": {
+      "context_window": 131072,
+      "capabilities": {
+        "completion": true,
+        "tool_use": true
+      }
+    },
+    "llama3": {
+      "context_window": 8192,
+      "capabilities": {
+        "completion": true,
+        "tool_use": false
+      }
+    },
+    "llama2": {
+      "context_window": 8192,
+      "capabilities": {
+        "completion": true,
+        "tool_use": false
+      }
+    },
+    "llama4": {
+      "context_window": 131072,
+      "capabilities": {
+        "completion": true,
+        "vision": true,
+        "tool_use": true
+      },
+      "_note": "Library 2026-09-21: vision+tools."
+    },
+    "qwen2.5": {
+      "context_window": 32768,
+      "capabilities": {
+        "completion": true,
+        "tool_use": true
+      }
+    },
+    "qwen2.5-coder": {
+      "context_window": 32768,
+      "capabilities": {
+        "completion": true,
+        "tool_use": true
+      }
+    },
+    "qwen2.5vl": {
+      "context_window": 32768,
+      "capabilities": {
+        "completion": true,
+        "vision": true,
+        "tool_use": true
+      },
+      "_note": "Library 2026-09-21: vision."
+    },
+    "qwen2": {
+      "context_window": 32768,
+      "capabilities": {
+        "completion": true,
+        "tool_use": true
+      }
+    },
+    "gemma3": {
+      "context_window": 131072,
+      "capabilities": {
+        "completion": true,
+        "vision": true,
+        "tool_use": false
+      },
+      "_note": "Library 2026-09-21: vision (270m-27b). | 2026-10-04 re-check: no tools tag on the library page (0 mentions of tools/function-calling) -- tool_use false holds despite upstream gemma-3 docs mentioning function-calling. ctx 128K (131072) confirmed on 4b/12b/27b tags; 270m/1b are 32K."
+    },
+    "gemma3n": {
+      "context_window": 32768,
+      "capabilities": {
+        "completion": true,
+        "vision": true,
+        "audio": true,
+        "tool_use": false
+      },
+      "_note": "Library 2026-09-21: e2b/e4b on-device, audio."
+    },
+    "gemma2": {
+      "context_window": 8192,
+      "capabilities": {
+        "completion": true,
+        "tool_use": false
+      }
+    },
+    "gemma": {
+      "context_window": 8192,
+      "capabilities": {
+        "completion": true,
+        "tool_use": false
+      }
+    },
+    "mistral": {
+      "context_window": 32768,
+      "capabilities": {
+        "completion": true,
+        "tool_use": true
+      }
+    },
+    "mistral-nemo": {
+      "context_window": 131072,
+      "capabilities": {
+        "completion": true,
+        "tool_use": true
+      },
+      "_note": "Library 2026-09-21: 128k."
+    },
+    "mistral-small": {
+      "context_window": 32768,
+      "capabilities": {
+        "completion": true,
+        "tool_use": true
+      }
+    },
+    "mistral-small3.2": {
+      "context_window": 131072,
+      "capabilities": {
+        "completion": true,
+        "vision": true,
+        "tool_use": true
+      },
+      "_note": "Library 2026-09-21: vision+tools (24b)."
+    },
+    "mistral-medium-3.5": {
+      "context_window": 262144,
+      "capabilities": {
+        "completion": true,
+        "vision": true,
+        "tool_use": true,
+        "thinking": true
+      },
+      "_note": "Library 2026-11-06: 439.6K pulls, vision+tools+thinking, 256K context (:128b). Local-only on the pricing page; no cloud rate."
+    },
+    "mixtral": {
+      "context_window": 32768,
+      "capabilities": {
+        "completion": true,
+        "tool_use": true
+      }
+    },
+    "phi4": {
+      "context_window": 16384,
+      "capabilities": {
+        "completion": true,
+        "tool_use": false
+      }
+    },
+    "phi4-mini": {
+      "context_window": 16384,
+      "capabilities": {
+        "completion": true,
+        "tool_use": true
+      },
+      "_note": "Library 2026-09-21: tools (3.8b)."
+    },
+    "phi4-reasoning": {
+      "context_window": 16384,
+      "capabilities": {
+        "completion": true,
+        "thinking": true,
+        "tool_use": false
+      },
+      "_note": "Library 2026-09-21: reasoning."
+    },
+    "phi3": {
+      "context_window": 131072,
+      "capabilities": {
+        "completion": true,
+        "tool_use": false
+      },
+      "_note": "Library page documents 128K for all phi3 tags (verified 2026-09-19); 4096 was stale."
+    },
+    "deepseek-r1": {
+      "context_window": 131072,
+      "capabilities": {
+        "completion": true,
+        "tool_use": true,
+        "thinking": true
+      },
+      "_note": "Library 2026-09-21: tools+thinking. 128K (verified 2026-09-19)."
+    },
+    "deepseek-v4-pro": {
+      "context_window": 1048576,
+      "capabilities": {
+        "completion": true,
+        "tool_use": true,
+        "thinking": true
+      },
+      "pricing": {
+        "input_per_million": 1.32,
+        "cached_input_per_million": 0.044,
+        "output_per_million": 3.96
+      },
+      "_note": "Library 2026-11-06: 492.4K pulls, thinking+tools+cloud, 1M context, three reasoning modes. Pricing 2026-11-06 from ollama.com/pricing ($1.32/$0.044/$3.96 per 1M; off-peak half)."
+    },
+    "deepseek-v3": {
+      "context_window": 131072,
+      "capabilities": {
+        "completion": true,
+        "tool_use": true
+      }
+    },
+    "deepseek-coder": {
+      "context_window": 131072,
+      "capabilities": {
+        "completion": true,
+        "tool_use": true
+      }
+    },
+    "codellama": {
+      "context_window": 16384,
+      "capabilities": {
+        "completion": true,
+        "tool_use": false
+      }
+    },
+    "command-r": {
+      "context_window": 131072,
+      "capabilities": {
+        "completion": true,
+        "tool_use": true
+      }
+    },
+    "command-r-plus": {
+      "context_window": 131072,
+      "capabilities": {
+        "completion": true,
+        "tool_use": true
+      }
+    },
+    "llava": {
+      "context_window": 4096,
+      "capabilities": {
+        "completion": true,
+        "vision": true,
+        "tool_use": false
+      },
+      "_note": "Library 2026-09-21: vision. 4096 window; output cap clamped to the window (m30 invariant)."
+    },
+    "minicpm-v": {
+      "context_window": 32768,
+      "capabilities": {
+        "completion": true,
+        "vision": true,
+        "tool_use": false
+      },
+      "_note": "Library 2026-09-21: vision."
+    },
+    "deepseek-v4.1-flash": {
+      "context_window": 1048576,
+      "capabilities": {
+        "completion": true,
+        "vision": true,
+        "tool_use": true,
+        "thinking": true
+      },
+      "pricing": {
+        "input_per_million": 0.3,
+        "cached_input_per_million": 0.006,
+        "output_per_million": 1.2
+      },
+      "_note": "Library 2026-11-06: 208.3K pulls, vision+tools+thinking+cloud, 1M context. Pricing 2026-11-06 from ollama.com/pricing ($0.30/$0.006/$1.20 per 1M; off-peak half)."
+    },
+    "nemotron-3-ultra": {
+      "capabilities": {
+        "completion": true,
+        "tool_use": true,
+        "thinking": true
+      },
+      "pricing": {
+        "input_per_million": 0.1,
+        "cached_input_per_million": 0.1,
+        "output_per_million": 3.0
+      },
+      "_note": "Library 2026-11-06: 148.9K pulls, tools+thinking+cloud; context not published on the index. Pricing 2026-11-06 from ollama.com/pricing ($0.10/$0.10/$3.00 per 1M)."
+    },
+    "nemotron-3.5-lightning": {
+      "capabilities": {
+        "completion": true,
+        "tool_use": true,
+        "thinking": true
+      },
+      "_note": "Library 2026-11-06: 866K pulls, tools+thinking, 30B MoE (3B active); context and pricing not published on the index."
+    },
+    "nemotron3": {
+      "capabilities": {
+        "completion": true,
+        "vision": true,
+        "tool_use": true,
+        "thinking": true
+      },
+      "_note": "Library 2026-11-06: 735.9K pulls, vision+tools+thinking+audio (Nemotron 3 Nano Omni); context and pricing not published on the index; audio input is not modeled as a capability here."
+    },
+    "muse-glimmer": {
+      "capabilities": {
+        "completion": true,
+        "vision": true,
+        "tool_use": true,
+        "thinking": true
+      },
+      "_note": "Library 2026-11-06: 367.4K pulls, vision+tools+thinking, 30B; context and pricing not published on the index."
+    },
+    "ornith-1.5": {
+      "capabilities": {
+        "completion": true,
+        "vision": true,
+        "tool_use": true,
+        "thinking": true
+      },
+      "_note": "Library 2026-11-06: 457.3K pulls, vision+tools+thinking; context and pricing not published on the index."
+    },
+    "laguna-s-2.1": {
+      "capabilities": {
+        "completion": true,
+        "tool_use": true,
+        "thinking": true
+      },
+      "_note": "Library 2026-11-06: 189.7K pulls, tools+thinking, 118B-A8B; context and pricing not published on the index."
+    },
+    "laguna-xs-2.1": {
+      "capabilities": {
+        "completion": true,
+        "tool_use": true,
+        "thinking": true
+      },
+      "_note": "Library 2026-11-06: 150.8K pulls, tools+thinking; context and pricing not published on the index."
+    },
+    "kimi-k3.1-pro": {
+      "context_window": 1048576,
+      "capabilities": {
+        "completion": true,
+        "vision": true,
+        "tool_use": true,
+        "thinking": true
+      },
+      "pricing": {
+        "input_per_million": 2.0,
+        "cached_input_per_million": 0.2,
+        "output_per_million": 10.0
+      },
+      "_note": "Library 2026-11-06: 6,822 pulls (1 day old), vision+tools+thinking+cloud, 1M context. Pricing 2026-11-06 from ollama.com/pricing ($2/$0.2/$10 per 1M)."
+    },
+    "mistral-large-4": {
+      "capabilities": {
+        "completion": true,
+        "vision": true,
+        "tool_use": true,
+        "thinking": true
+      },
+      "pricing": {
+        "input_per_million": 0.7,
+        "cached_input_per_million": 0.07,
+        "output_per_million": 2.1
+      },
+      "_note": "Library 2026-11-06: 26K pulls, vision+tools+thinking+cloud, 52B active of 1.05T MoE; context not published on the index. Pricing 2026-11-06 from ollama.com/pricing ($0.70/$0.07/$2.10 per 1M)."
+    },
+    "qwen3.8-flash-next": {
+      "context_window": 262144,
+      "capabilities": {
+        "completion": true,
+        "vision": true,
+        "tool_use": true,
+        "thinking": true
+      },
+      "_note": "Library 2026-11-06: 235.7K pulls, vision+tools+thinking. Model page: 125B MoE (6B active), native 256K context (262,144 tokens; 1M with YaRN), single local tag 125b-mlx. Local-only on Ollama, so there is no Ollama price and none is recorded."
+    },
+    "qwen4": {
+      "context_window": 1048576,
+      "capabilities": {
+        "completion": true,
+        "vision": true,
+        "tool_use": true,
+        "thinking": true
+      },
+      "_note": "Live /api/show + chat probes on the served fleet 2026-12-18 (qwen4:35b-a3b-bf16, the only qwen4 tag served): 56.4B BF16 MoE, manifest context_length 1048576 (qwen4exp family). Think face: think=false and think=true both verified live (message.thinking on true, folded into content on false); think={\"level\":\"low\"} refused HTTP 400; reasoning_effort keys (top-level and options.reasoning_effort) accepted silently with a face identical to plain think=true -- the think bool is the only honored form on this stack (matches the 12-10 cloud-fleet calibration). Apache-2.0."
+    },
+    "nemotron-cascade-2": {
+      "capabilities": {
+        "completion": true,
+        "tool_use": true,
+        "thinking": true
+      },
+      "_note": "Library 2026-11-06: 164.7K pulls, tools+thinking; context and pricing not published on the index."
+    },
+    "muse-spark-open": {
+      "capabilities": {
+        "completion": true
+      },
+      "pricing": {
+        "input_per_million": 1.25,
+        "cached_input_per_million": 0.15,
+        "output_per_million": 4.25
+      },
+      "_note": "Priced on ollama.com/pricing 2026-11-06 ($1.25/$0.15/$4.25 per 1M) but absent from the library index; capabilities and context unverified, so none are claimed."
+    }
+  },
+  "_meta": {
+    "source": "live POST /api/show against a self-hosted Ollama server (qwen3.8, qwen3.5, gemma4, glm-5.3, glm-5.2, minimax-m3, kimi-k2.7-code, nomic-embed-text) + https://ollama.com/library popularity index + per-model capability tags (fetched 2026-09-21)",
+    "refresh": "2026-09-21 enrichment (web research + live /api/show); 2026-11-06 popularity sweep (library index + cloud pricing table): added qwen3.5, nemotron-3-super, nemotron-3-nano, deepseek-v4-pro, kimi-k3, minimax-m3.1-flash, mistral-medium-3.5; 2026-11-06 second sweep: added deepseek-v4.1-flash, nemotron-3-ultra, nemotron-3.5-lightning, nemotron3, muse-glimmer, ornith-1.5, laguna-s-2.1, laguna-xs-2.1; 2026-11-06 held-back rows: added kimi-k3.1-pro, mistral-large-4, qwen3.8-flash-next, nemotron-cascade-2, muse-spark-open",
+    "verified_at": "2026-11-06"
+  }
+}

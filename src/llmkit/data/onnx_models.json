@@ -1,0 +1,180 @@
+{
+  "schema_version": 4,
+  "provider": "onnx",
+  "defaults": {
+    "embed_images": true,
+    "completion": false,
+    "embedding": false,
+    "transcription": false
+  },
+  "families": [],
+  "models": {
+    "clip-vit-b32-vision": {
+      "capabilities": {
+        "embed_images": true,
+        "completion": false,
+        "embedding": false
+      },
+      "task": "embedding",
+      "io": {
+        "input": {
+          "modality": "image",
+          "transform": "image_resize_normalize",
+          "params": {
+            "resize": 224,
+            "center_crop": true,
+            "mean": [
+              0.48145466,
+              0.45782706,
+              0.40821073
+            ],
+            "std": [
+              0.26862954,
+              0.26130258,
+              0.27577711
+            ]
+          },
+          "tensor": {
+            "name": "pixel_values",
+            "shape": [
+              "N",
+              3,
+              224,
+              224
+            ],
+            "dtype": "float32"
+          }
+        },
+        "output": {
+          "select": "image_embeds",
+          "postprocess": "unit_normalize",
+          "embedding_dim": 512
+        }
+      }
+    },
+    "whisper-tiny": {
+      "capabilities": {
+        "transcription": true,
+        "completion": false,
+        "embedding": false,
+        "embed_images": false
+      },
+      "task": "transcription",
+      "task_config": {
+        "encoder": "encoder_model.onnx",
+        "decoder": "decoder_model_merged.onnx",
+        "tokenizer": "whisper-tiny",
+        "mel": {
+          "sample_rate": 16000,
+          "n_mels": 80,
+          "n_fft": 400,
+          "hop_length": 160,
+          "duration": 30
+        },
+        "chunk_seconds": 30,
+        "max_new_tokens": 448,
+        "default_language": null
+      }
+    },
+    "whisper-base-en": {
+      "capabilities": {
+        "transcription": true,
+        "completion": false,
+        "embedding": false,
+        "embed_images": false
+      },
+      "task": "transcription",
+      "task_config": {
+        "encoder": "encoder_model.onnx",
+        "decoder": "decoder_model_merged.onnx",
+        "tokenizer": "whisper-base-en",
+        "mel": {
+          "sample_rate": 16000,
+          "n_mels": 80,
+          "n_fft": 400,
+          "hop_length": 160,
+          "duration": 30
+        },
+        "chunk_seconds": 30,
+        "max_new_tokens": 448,
+        "default_language": "en"
+      }
+    },
+    "hfc_female": {
+      "capabilities": {
+        "transcription": false,
+        "completion": false,
+        "embedding": false,
+        "embed_images": false,
+        "audio": true
+      },
+      "task": "synthesis",
+      "task_config": {
+        "engine": "piper",
+        "weights": "hfc_female.onnx",
+        "config": "hfc_female.onnx.json",
+        "sample_rate": 22050
+      }
+    },
+    "hfc_male": {
+      "capabilities": {
+        "transcription": false,
+        "completion": false,
+        "embedding": false,
+        "embed_images": false,
+        "audio": true
+      },
+      "task": "synthesis",
+      "task_config": {
+        "engine": "piper",
+        "weights": "hfc_male.onnx",
+        "config": "hfc_male.onnx.json",
+        "sample_rate": 22050
+      }
+    },
+    "nomic-embed-text-v1.5": {
+      "capabilities": {
+        "embed_images": false,
+        "completion": false,
+        "embedding": true,
+        "transcription": false
+      },
+      "task": "embedding",
+      "io": {
+        "input": {
+          "modality": "text",
+          "transform": "bert_wordpiece",
+          "params": {
+            "tokenizer_file": "tokenizer.json",
+            "max_length": 512,
+            "special_token": "",
+            "query_prefix": "search_query: ",
+            "document_prefix": "search_document: "
+          },
+          "tensor": {
+            "names": [
+              "input_ids",
+              "attention_mask",
+              "token_type_ids"
+            ],
+            "shape": [
+              "N",
+              "T"
+            ],
+            "dtype": "int64"
+          }
+        },
+        "output": {
+          "select": "last_hidden_state",
+          "postprocess": "masked_mean_pool_normalize",
+          "embedding_dim": 768
+        }
+      }
+    }
+  },
+  "_meta": {
+    "source": "local ONNX runtime models (no provider)",
+    "verified_at": "2026-12-04",
+    "notes": "Local inference: no provider pricing to verify. Capability vocabulary of the single entry (clip-vit-b32-vision) verified against the canonical CAPABILITY_FIELDS 2026-09-19. 2026-10-04 overnight sweep: no data changes -- shape re-verified against model_info_parse.py (CAPABILITY_FIELDS 11; onnx extra keys task/io/task_config per spec-106 v2 io contract). 2026-12-04: hfc_female + hfc_male (en_US medium piper voices, 22050 Hz; HF piper-voices repo metadata MIT) are the synthesis roster -- live-render verified through the KT engine and ear-approved by the operator; amy/ryan retired (rows dropped, weights moved out of the build roster); the WhatsApp default voice rides hfc_male."
+  }
+}

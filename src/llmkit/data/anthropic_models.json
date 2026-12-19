@@ -1,0 +1,507 @@
+{
+  "schema_version": 4,
+  "provider": "anthropic",
+  "_meta": {
+    "source": "https://platform.claude.com/docs/en/models/pricing + /docs/en/models/overview (page text last captured 2026-10-03; verified_at is the bundle sweep date, not a page fetch date; docs site reorganized from /docs/en/about-claude/ in Sept; 2026-09-19 sweep used the old paths)",
+    "refresh": "manual (2026-09-19 sweep + 2026-10-03 sweep; research/2026-10-03-model-data-verification.md; 2026-11-06 live sweep; 2026-12-10 retirement cleanup)",
+    "verified_at": "2026-12-10",
+    "pricing_promise": "Documented standard-tier rates in USD per 1M tokens, captured from the provider's public pricing page as of verified_at -- a snapshot, not live rates. No provider exposes pricing via API (the /v1/models API returns capabilities and token limits, not prices), so values can be stale. Consumers must treat these as reference rates, not billing truth."
+  },
+  "defaults": {
+    "completion": true,
+    "structured_output": true
+  },
+  "fallthrough_max_tokens": 8192,
+  "error_taxonomy": {
+    "billing_codes": [
+      "billing_limit_error",
+      "over_limit_error"
+    ],
+    "billing_phrases": []
+  },
+  "families": [
+    {"prefix": "claude-fable-5", "sampling_deprecated": true},
+    {"prefix": "claude-fable-5-1", "sampling_deprecated": true},
+    {"prefix": "claude-opus-4-7", "sampling_deprecated": true},
+    {"prefix": "claude-opus-4-8", "sampling_deprecated": true},
+    {"prefix": "claude-opus-5", "sampling_deprecated": true},
+    {"prefix": "claude-opus-5-5", "sampling_deprecated": true},
+    {"prefix": "claude-sonnet-5", "sampling_deprecated": true},
+    {"prefix": "claude-sonnet-5-5", "sampling_deprecated": true}
+  ],
+  "reasoning": {
+    "effort_template": {
+      "thinking": {
+        "type": "adaptive"
+      },
+      "output_config": {
+        "effort": "$effort"
+      }
+    },
+    "budget_template": {
+      "thinking": {
+        "type": "enabled",
+        "budget_tokens": "$budget"
+      }
+    },
+    "budget_min": 1024,
+    "profiles": {
+      "claude-opus-5": {
+        "levels": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ],
+        "budget": false,
+        "off": {
+          "native": {
+            "thinking": {
+              "type": "disabled"
+            }
+          },
+          "exact": true
+        },
+        "on": {
+          "native": {
+            "thinking": {
+              "type": "adaptive"
+            },
+            "output_config": {
+              "effort": "medium"
+            }
+          },
+          "exact": true
+        },
+        "max": {
+          "native": {
+            "thinking": {
+              "type": "adaptive"
+            },
+            "output_config": {
+              "effort": "max"
+            }
+          },
+          "exact": true
+        }
+      },
+      "claude-fable-5": {
+        "levels": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ],
+        "budget": false,
+        "off": {
+          "native": {
+            "thinking": {
+              "type": "adaptive"
+            },
+            "output_config": {
+              "effort": "low"
+            }
+          },
+          "exact": false
+        },
+        "on": {
+          "native": {
+            "thinking": {
+              "type": "adaptive"
+            },
+            "output_config": {
+              "effort": "medium"
+            }
+          },
+          "exact": true
+        },
+        "max": {
+          "native": {
+            "thinking": {
+              "type": "adaptive"
+            },
+            "output_config": {
+              "effort": "max"
+            }
+          },
+          "exact": true
+        }
+      },
+      "claude-opus-4-6": {
+        "levels": [
+          "low",
+          "medium",
+          "high",
+          "max"
+        ],
+        "budget": true,
+        "off": {
+          "native": {
+            "thinking": {
+              "type": "disabled"
+            }
+          },
+          "exact": true
+        },
+        "on": {
+          "native": {
+            "thinking": {
+              "type": "adaptive"
+            },
+            "output_config": {
+              "effort": "medium"
+            }
+          },
+          "exact": true
+        },
+        "max": {
+          "native": {
+            "thinking": {
+              "type": "adaptive"
+            },
+            "output_config": {
+              "effort": "max"
+            }
+          },
+          "exact": true
+        }
+      },
+      "claude-opus-4-5": {
+        "levels": [],
+        "budget": true,
+        "off": {
+          "native": {},
+          "exact": true
+        },
+        "on": {
+          "native": {
+            "thinking": {
+              "type": "enabled",
+              "budget_tokens": 4096
+            }
+          },
+          "exact": true
+        },
+        "max": {
+          "native": {
+            "thinking": {
+              "type": "enabled",
+              "budget_tokens": 16384
+            }
+          },
+          "exact": true
+        }
+      }
+    }
+  },
+  "models": {
+    "claude-fable-5": {
+      "context_window": 1000000,
+      "capabilities": {
+        "completion": true,
+        "tool_use": true,
+        "vision": true,
+        "thinking": true
+      },
+      "pricing": {
+        "input_per_million": 10.0,
+        "output_per_million": 50.0,
+        "cached_input_per_million": 1.0,
+        "cache_write_per_million": 12.5
+      },
+      "display_name": "Claude Fable 5",
+      "tier": "flagship",
+      "deprecated": false,
+      "_note": "Superseded by claude-fable-5-1 (added 2026-09-19); key kept so existing callers don't break. Rate unchanged on the live pricing page 2026-09-19. Context_window aligned to the live max_input_tokens (1,000,000), probed 2026-11-07.",
+      "max_output_tokens": 128000,
+      "sampling_deprecated": true,
+      "reasoning_profile": "claude-fable-5"
+    },
+    "claude-opus-5": {
+      "context_window": 1048576,
+      "capabilities": {
+        "completion": true,
+        "tool_use": true,
+        "vision": true,
+        "thinking": true
+      },
+      "pricing": {
+        "input_per_million": 5.0,
+        "output_per_million": 25.0,
+        "cached_input_per_million": 0.5,
+        "cache_write_per_million": 6.25
+      },
+      "display_name": "Claude Opus 5",
+      "tier": "flagship",
+      "deprecated": false,
+      "max_output_tokens": 128000,
+      "sampling_deprecated": true,
+      "reasoning_profile": "claude-opus-5"
+    },
+    "claude-opus-4-8": {
+      "context_window": 1048576,
+      "capabilities": {
+        "completion": true,
+        "tool_use": true,
+        "vision": true,
+        "thinking": true
+      },
+      "pricing": {
+        "input_per_million": 5.0,
+        "output_per_million": 25.0,
+        "cached_input_per_million": 0.5,
+        "cache_write_per_million": 6.25
+      },
+      "display_name": "Claude Opus 4.8",
+      "tier": "flagship",
+      "deprecated": false,
+      "max_output_tokens": 128000,
+      "sampling_deprecated": true,
+      "reasoning_profile": "claude-opus-5"
+    },
+    "claude-opus-4-7": {
+      "context_window": 1048576,
+      "capabilities": {
+        "completion": true,
+        "tool_use": true,
+        "vision": true,
+        "thinking": true
+      },
+      "pricing": {
+        "input_per_million": 5.0,
+        "output_per_million": 25.0,
+        "cached_input_per_million": 0.5,
+        "cache_write_per_million": 6.25
+      },
+      "display_name": "Claude Opus 4.7",
+      "tier": "flagship",
+      "deprecated": false,
+      "max_output_tokens": 128000,
+      "sampling_deprecated": true,
+      "reasoning_profile": "claude-opus-5"
+    },
+    "claude-opus-4-6": {
+      "context_window": 1048576,
+      "capabilities": {
+        "completion": true,
+        "tool_use": true,
+        "vision": true,
+        "thinking": true
+      },
+      "pricing": {
+        "input_per_million": 5.0,
+        "output_per_million": 25.0,
+        "cached_input_per_million": 0.5,
+        "cache_write_per_million": 6.25
+      },
+      "display_name": "Claude Opus 4.6",
+      "tier": "flagship",
+      "deprecated": false,
+      "max_output_tokens": 128000,
+      "reasoning_profile": "claude-opus-4-6"
+    },
+    "claude-opus-4-5-20251101": {
+      "context_window": 204800,
+      "capabilities": {
+        "completion": true,
+        "tool_use": true,
+        "vision": true,
+        "thinking": true
+      },
+      "pricing": {
+        "input_per_million": 5.0,
+        "output_per_million": 25.0,
+        "cached_input_per_million": 0.5,
+        "cache_write_per_million": 6.25
+      },
+      "display_name": "Claude Opus 4.5 (20251101)",
+      "tier": "flagship",
+      "deprecated": false,
+      "max_output_tokens": 64000,
+      "reasoning_profile": "claude-opus-4-5"
+    },
+    "claude-sonnet-5": {
+      "context_window": 1048576,
+      "capabilities": {
+        "completion": true,
+        "tool_use": true,
+        "vision": true,
+        "thinking": false
+      },
+      "pricing": {
+        "input_per_million": 2.0,
+        "output_per_million": 10.0,
+        "cached_input_per_million": 0.2,
+        "cache_write_per_million": 2.5
+      },
+      "display_name": "Claude Sonnet 5",
+      "tier": "mid",
+      "deprecated": false,
+      "max_output_tokens": 128000,
+      "sampling_deprecated": true,
+      "reasoning_profile": "claude-opus-5"
+    },
+    "claude-sonnet-4-6": {
+      "context_window": 1048576,
+      "capabilities": {
+        "completion": true,
+        "tool_use": true,
+        "vision": true,
+        "thinking": true
+      },
+      "pricing": {
+        "input_per_million": 3.0,
+        "output_per_million": 15.0,
+        "cached_input_per_million": 0.3,
+        "cache_write_per_million": 3.75
+      },
+      "display_name": "Claude Sonnet 4.6",
+      "tier": "mid",
+      "deprecated": false,
+      "max_output_tokens": 128000,
+      "reasoning_profile": "claude-opus-4-6"
+    },
+    "claude-haiku-4-5-20251001": {
+      "context_window": 204800,
+      "capabilities": {
+        "completion": true,
+        "tool_use": true,
+        "vision": false,
+        "thinking": false
+      },
+      "pricing": {
+        "input_per_million": 1.0,
+        "output_per_million": 5.0,
+        "cached_input_per_million": 0.1,
+        "cache_write_per_million": 1.25
+      },
+      "display_name": "Claude Haiku 4.5 (20251001)",
+      "tier": "mini",
+      "deprecated": false,
+      "max_output_tokens": 64000,
+      "reasoning_profile": "claude-opus-4-5"
+    },
+    "claude-fable-5-1": {
+      "context_window": 1000000,
+      "capabilities": {
+        "completion": true,
+        "tool_use": true,
+        "vision": true,
+        "thinking": true
+      },
+      "pricing": {
+        "input_per_million": 10.0,
+        "output_per_million": 50.0,
+        "cached_input_per_million": 0.25,
+        "cache_write_per_million": 12.5
+      },
+      "display_name": "Claude Fable 5.1",
+      "tier": "flagship",
+      "deprecated": false,
+      "_note": "Current fable line per the live docs (2026-09-19); supersedes claude-fable-5 (both keys kept). $10/$50 standard tier, 1M context, 128K max output, knowledge cutoff Jun 2026. Cache hit/refresh $0.25/M (0.025x input). Context_window aligned to the live max_input_tokens (1,000,000), probed 2026-11-07.",
+      "max_output_tokens": 128000,
+      "sampling_deprecated": true,
+      "reasoning_profile": "claude-fable-5"
+    },
+    "claude-fable-5-2": {
+      "context_window": 1000000,
+      "capabilities": {
+        "completion": true,
+        "vision": true,
+        "thinking": true,
+        "pdf": true,
+        "code_execution": true,
+        "structured_output": true
+      },
+      "pricing": {
+        "input_per_million": 8.0,
+        "output_per_million": 40.0,
+        "cached_input_per_million": 0.2
+      },
+      "display_name": "Claude Fable 5.2",
+      "tier": "flagship",
+      "deprecated": false,
+      "verified_at": "2026-12-10",
+      "_note": "Added 2026-12-10 (live models API + parsed pricing page; receipts research/fetched-2026-12-10/). $8.00/$40.00 standard, $0.20/M cached (prices below the claude-fable-5 family row's $10/$50; own row per the family-price check). 1M context. No tool use on the live feed; probe before relying on it.",
+      "max_output_tokens": 128000,
+      "sampling_deprecated": true,
+      "reasoning_profile": "claude-fable-5"
+    },
+    "claude-opus-5-5": {
+      "context_window": 1048576,
+      "capabilities": {
+        "completion": true,
+        "tool_use": true,
+        "vision": true,
+        "thinking": true
+      },
+      "pricing": {
+        "input_per_million": 4.0,
+        "output_per_million": 20.0,
+        "cached_input_per_million": 0.2,
+        "cache_write_per_million": 5.0
+      },
+      "display_name": "Claude Opus 5.5",
+      "tier": "flagship",
+      "deprecated": false,
+      "_note": "Added 2026-10-03 (live overview + pricing pages): current lineup. $4/$20 standard tier; 1M ctx / 128K max output; adaptive thinking (always on); knowledge cutoff Jun 2026. Cache hit 0.05x input ($0.20/M). Fast mode $8/$40 (research preview). Retirement not sooner than 2027-09-22.",
+      "max_output_tokens": 128000,
+      "sampling_deprecated": true,
+      "reasoning_profile": "claude-fable-5"
+    },
+    "claude-sonnet-5-5": {
+      "context_window": 1048576,
+      "capabilities": {
+        "completion": true,
+        "tool_use": true,
+        "vision": true,
+        "thinking": true
+      },
+      "pricing": {
+        "input_per_million": 2.0,
+        "output_per_million": 10.0,
+        "cached_input_per_million": 0.1,
+        "cache_write_per_million": 2.5
+      },
+      "display_name": "Claude Sonnet 5.5",
+      "tier": "mid",
+      "deprecated": false,
+      "_note": "Added 2026-10-03 (live overview + pricing pages): current lineup. $2/$10 standard tier; 1M ctx / 128K max output; adaptive thinking (always on); knowledge cutoff Jun 2026. Cache hit 0.1x input ($0.20/M). Retirement not sooner than 2027-09-28. (R6 refresh 2026-10-26: cache hit is 0.05x input = $0.10/MTok per the live pricing page.)",
+      "max_output_tokens": 128000,
+      "sampling_deprecated": true,
+      "reasoning_profile": "claude-fable-5"
+    },
+    "claude-haiku-5-5": {
+      "context_window": 1048576,
+      "capabilities": {
+        "completion": true,
+        "tool_use": true,
+        "vision": true,
+        "thinking": true
+      },
+      "pricing": {
+        "input_per_million": 0.1,
+        "output_per_million": 0.5,
+        "cached_input_per_million": 0.01,
+        "cache_write_per_million": 0.125,
+        "tiers": [
+          {
+            "over_prompt_tokens": 100000,
+            "input_per_million": 0.5,
+            "output_per_million": 2.5,
+            "cached_input_per_million": 0.05,
+            "cache_write_per_million": 0.625
+          }
+        ]
+      },
+      "display_name": "Claude Haiku 5.5",
+      "tier": "mini",
+      "deprecated": false,
+      "_note": "Added 2026-10-14 (live /v1/models + docs pages): 1M ctx / 128K max output confirmed via the live API (the model-data source of truth, spec 111); pricing from the models-overview page ($0.10/$0.50 'From' rates for prompts up to 100K; long-context tier $0.50/$2.50 over 100K); cache hit $0.01/MTok (0.1x). Adaptive thinking. The gap this row closes: a switch to claude-haiku-5-5 hit the 8192 unknown-model fallback -- a big write_file call died mid-payload at exactly 8192 output tokens, 16x below the real cap. (R6 2026-10-26: >100K prompt-length tier transcribed from the live pricing page -- $0.50/$2.50, hits $0.05, 5m write $0.625.)",
+      "max_output_tokens": 128000,
+      "reasoning_profile": "claude-opus-5"
+    }
+  }
+}

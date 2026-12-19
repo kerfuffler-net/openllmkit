@@ -1,0 +1,12 @@
+{
+  "schema_version": 4,
+  "provider": "mock",
+  "defaults": {
+    "completion": true
+  },
+  "error_taxonomy": {
+    "billing_codes": [],
+    "billing_phrases": []
+  },
+  "models": {}
+}

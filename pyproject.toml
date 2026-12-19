@@ -1,0 +1,117 @@
+[build-system]
+requires = ["setuptools>=77", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "openllmkit"
+version = "1.1.0"
+description = "Thin, provider-agnostic abstraction over LLM HTTP APIs."
+readme = "README.md"
+# Python 3.14 is the minimum: the codebase uses 3.14 syntax and stdlib.
+requires-python = ">=3.14"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
+authors = [{ name = "David Bruzos" }]
+keywords = ["llm", "llm api", "anthropic", "openai", "gemini", "ollama", "vllm", "onnx", "token estimation", "json repair", "abstraction"]
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Software Development :: Libraries :: Python Modules",
+]
+
+# Intentionally minimal -- provider SDKs are NOT dependencies of llmkit.
+# llmkit hits the provider HTTP APIs directly via httpx; the caller brings
+# the keys. Everything else is an optional extra below.
+dependencies = [
+    "httpx>=0.27",
+]
+
+[project.urls]
+Homepage = "https://github.com/kerfuffler-net/openllmkit"
+Repository = "https://github.com/kerfuffler-net/openllmkit"
+
+[project.optional-dependencies]
+test = [
+    "tiktoken>=0.7",
+    "onnx>=1.17",  # the tiny generated graph fixture in the onnx tests
+    "onnxruntime>=1.19",  # the onnx provider's runtime, for its canned tests
+    "pytest>=8",
+    "pytest-asyncio>=1.0",  # the async tests' @pytest.mark.asyncio marker
+    "pytest-mock>=3.12",
+    "respx>=0.21",  # httpx mock for unit tests
+    "partialjson>=1.1",  # incremental tool-call argument parsing for the streaming tests (same floor as the streaming extra)
+    "tokenizers>=0.20",  # the onnx provider's text-embedding tokenizer; the canned suite exercises it directly
+    "pillow>=10",  # the image-embedding preprocessing paths the canned suite exercises
+    "argcomplete>=3",  # the shell-completion protocol tests; optional at runtime, required for the canned face
+]
+# Local image embeddings: onnxruntime + PIL/numpy are
+# imported LAZILY by the onnx provider only; this extra documents
+# the dependency set for consumers who want that provider.
+onnx = [
+    "onnxruntime>=1.19",
+    "pillow>=10",
+    "numpy>=1.26",
+    "tokenizers>=0.20",  # the text-embedding path (BERT-family tokenizer.json)
+]
+# Local transcription: whisper-family ASR on the onnx
+# provider. tokenizers is the runtime dependency (HF tokenizer.json);
+# soundfile + scipy decode/resample audio; the mel transform and the
+# KV-cache manager are vendored in llmkit (no transformers/torch).
+whisper = [
+    "onnxruntime>=1.19",
+    "tokenizers>=0.20",
+    "soundfile>=0.12",
+    "scipy>=1.11",
+    "numpy>=1.26",  # the vendored mel transform imports it at module load
+]
+# Local speech synthesis: the piper engine renders the
+# task:"synthesis" recipes. piper is GPL-3.0-or-later -- an optional,
+# lazily-imported runtime dependency (see NOTICE); llmkit includes
+# none of it. The WAV assembly rides the stdlib (wave) + numpy.
+speak = [
+    "piper-tts>=1.8",
+    "numpy>=1.26",
+]
+# Optional CLI install: ``pip install "openllmkit[cli]"`` adds the
+# prompt_toolkit dependency used by the REPL only. The CLI commands
+# work without prompt_toolkit installed (vanilla input() fallback)
+# but the experience is degraded.
+cli = [
+    "prompt_toolkit>=3.0.43",
+    # Shell completions: argcomplete adds bash/zsh
+    # tab completion for every flag and subcommand. Optional and
+    # gracefully skipped when missing (the CLI runs identically
+    # without it); completion requires a one-time registration.
+    "argcomplete>=3",
+]
+# Exact OpenAI token counts (``exact_tokens`` on the OpenAI provider) use a
+# local tiktoken tokenizer. The offline estimator does not need it.
+exact-tokens = [
+    "tiktoken>=0.7",
+]
+# Optional streaming-with-tools install: ``pip install "openllmkit[streaming]"``
+# adds partialjson for defensive JSON parsing of incremental tool-call
+# arguments. Text-only streaming works without it. Without this extra
+# group, ``client.complete_stream(..., tools=[...])`` raises
+# LLMKitNotSupportedError with a hint pointing at this group.
+streaming = [
+    "partialjson>=1.1",
+]
+
+[project.scripts]
+# Installs a ``llmkit`` console script bound to llmkit.cli:main.
+llmkit = "llmkit.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+"llmkit" = ["data/*.json", "data/*.npz", "py.typed"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra --strict-markers"
+markers = [
+    "live: marks tests as live (require API key)",
+]
