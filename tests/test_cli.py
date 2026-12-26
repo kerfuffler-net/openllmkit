@@ -292,11 +292,8 @@ class TestComplete:
         """The ``cmd_complete`` path that builds
         ``content=[TextBlock, *image_blocks]`` from a user prompt
         plus a single image should produce a 2-block list with
-        the TextBlock first. Previously the dead ``if False else``
-        branch made the structure identical either way; this test
-        pins down the post-cleanup behavior (TextBlock first, then
-        ImageBlock) so a future refactor can't reorder them
-        silently."""
+        the TextBlock first, the ImageBlock second: the order a
+        future refactor must not change silently."""
         from llmkit import LLMClient
         from llmkit.cli_commands.run import cmd_complete
         from llmkit.messages import ImageBlock, TextBlock
@@ -322,6 +319,8 @@ class TestComplete:
             from llmkit.types import ChatResponse
             return ChatResponse(text="ok", model="ollama/llava", provider="ollama")
         monkeypatch.setattr(client, "complete", _capture_complete)
+        monkeypatch.setattr("llmkit.cli_client.check_model_capability",
+                            lambda *a, **k: (True, ""))
         monkeypatch.setattr(cli_client, "_build_client", lambda args: client)
 
         args = CompleteOptions(config=ProviderOptions(model="ollama/llava", ollama_base_url=None), prompt="What is in this image?", images=[str(img_path)], system=None, system_file=None, temperature=0.0, max_tokens=None, format_schema=None, show_usage=False, show_timing=False, json=False, debug=False)
@@ -346,6 +345,8 @@ class TestComplete:
         client.swap_provider("anthropic", AnthropicProvider(api_key="***"))
 
         from llmkit import cli_client
+        monkeypatch.setattr("llmkit.cli_client.check_model_capability",
+                            lambda *a, **k: (True, ""))
         monkeypatch.setattr(cli_client, "_build_client", lambda args: client)
 
         args = EmbedOptions(config=ProviderOptions(embed_model="anthropic/claude-sonnet-4-20250514", ollama_base_url=None), texts=["alpha"], text=False, debug=False)
@@ -358,7 +359,7 @@ class TestComplete:
 
 
 class TestKeyboardInterruptInStream:
-    """P0-4 regression: Ctrl-C mid-stream returns cleanly, no traceback.
+    """Ctrl-C mid-stream returns cleanly, no traceback.
 
     We patch the MockLLMProvider's ``complete_stream`` to raise
     KeyboardInterrupt on the first iteration, and confirm the CLI
@@ -375,6 +376,9 @@ class TestKeyboardInterruptInStream:
         from llmkit import cli_client
         from llmkit import LLMClient
         from llmkit.cli_commands.run import cmd_complete
+
+        monkeypatch.setattr("llmkit.cli_client.check_model_capability",
+                            lambda *a, **k: (True, ""))
 
         # Mock the LLMClient so we don't make a real API call.
         mock = MagicMock()
@@ -641,8 +645,7 @@ class TestProvidersSlashCommand:
         assert "provider prefix" in captured.err
 
     def test_model_rollback_on_capability_rejection(self, monkeypatch, capsys):
-        # P0-3 regression: a failed capability check must roll back the
-        # model change. Previously the rollback line was a no-op that
+        # A failed capability check must roll back the model change. Previously the rollback line was a no-op that
         # read back the just-set value, leaving an embed-only model
         # active for subsequent REPL turns.
         from llmkit.cli_slash import handle_slash_command
@@ -674,7 +677,7 @@ class TestProvidersSlashCommand:
         assert "test rejection" in captured.err
 
     def test_model_provider_cache_survives_rejection(self, monkeypatch):
-        # P0-3 corollary: a previously-built provider for the rejected
+        # A previously-built provider for the rejected
         # key should still be in the cache after the rollback, not
         # forced through a rebuild on the next call.
         from llmkit.cli_slash import handle_slash_command
@@ -692,19 +695,11 @@ class TestProvidersSlashCommand:
 
     def test_model_cross_provider_rollback_preserves_old_provider(self, monkeypatch):
         #
-        # Background: an earlier implementation pre-emptively
-        # invalidated the new provider's cache BEFORE the
-        # capability check, and restored it via swap_provider on
-        # rollback. The capture+swap round-trip was wasteful
-        # (the same provider was cleared and re-set) and the
-        # rollback key was derived from the NEW model instead
-        # of the OLD model.
-        #
-        # The pre-existing
-        # test_model_provider_cache_survives_rejection test only
-        # exercised the same-provider case (``ollama`` ->
-        # ``ollama``), which old and new code handle identically.
-        # This test covers the cross-provider case.
+        # On a rejected capability check the OLD provider's cache
+        # entry survives (the rollback restores it); the
+        # same-provider face rides
+        # test_model_provider_cache_survives_rejection -- this test
+        # covers the cross-provider case.
         #
         # What we assert: after a cross-provider /model attempt
         # that fails the capability check, BOTH provider caches
@@ -1373,14 +1368,14 @@ class TestModelsAndCaps:
         result = handle_slash_command("/models", s)
         assert result.handled and not result.should_quit
         captured = capsys.readouterr()
-        # The error is rendered, not raised. The message comes from
-        # the LLMKitProviderError wrapping in P0-6.
+        # The error is rendered, not raised: the LLMKitProviderError
+        # wrapping renders it.
         assert "transport error" in captured.err or "refused" in captured.err
 
     def test_caps_handles_transport_error(self, monkeypatch, capsys):
         # /caps must also handle transport
-        # failures gracefully (P0-6 ensures they're typed, so this
-        # test verifies the slash-command handler catches them).
+        # failures gracefully (the typed error face; this test
+        # verifies the slash-command handler catches them).
         import httpx
         from llmkit.cli_slash import handle_slash_command
         from llmkit.providers.ollama import OllamaProvider
@@ -1729,8 +1724,11 @@ class TestModelCapabilityCheck:
         assert ok is False
         assert "not found" in reason
 
-    def test_check_model_capability_no_provider_prefix_passes(self):
-        # Bare model name (no /) -- defensive: trust the caller.
+    def test_check_model_capability_no_provider_prefix_refuses(self):
+        # Bare model name (no /): the fail-closed default refuses --
+        # a bare string names no provider, so nothing can verify it
+        # (parse_model refuses prefixless strings at the request
+        # boundary anyway; the pre-flight is the first gate).
         from llmkit import COMPLETE_CAPABILITY
         from llmkit.cli_helpers.capability import check_model_capability
         from llmkit import LLMClient
@@ -1739,6 +1737,22 @@ class TestModelCapabilityCheck:
             "no-prefix",
             COMPLETE_CAPABILITY,
             client,
+        )
+        assert ok is False
+        assert "no provider prefix" in reason
+
+    def test_check_model_capability_bare_string_inherit_rides(self):
+        # The explicit inherit opt-out still rides a bare string by
+        # request -- the legacy boundary, pinned as the caller's knob.
+        from llmkit import COMPLETE_CAPABILITY
+        from llmkit.cli_helpers.capability import check_model_capability
+        from llmkit import LLMClient
+        client = LLMClient()
+        ok, reason = check_model_capability(
+            "no-prefix",
+            COMPLETE_CAPABILITY,
+            client,
+            policy="inherit",
         )
         assert ok is True
         assert reason == ""
@@ -1792,7 +1806,11 @@ class TestChatUnsuitableTag:
 
     def test_audio_only(self):
         from llmkit.cli_helpers.capability import chat_unsuitable_tag
-        assert chat_unsuitable_tag({"audio": True, "completion": False}) == "  [audio]"
+        assert chat_unsuitable_tag({"audio_transcribe": True, "completion": False}) == "  [audio]"
+
+    def test_speak_only_tags_audio(self):
+        from llmkit.cli_helpers.capability import chat_unsuitable_tag
+        assert chat_unsuitable_tag({"audio_speak": True, "completion": False}) == "  [audio]"
 
     def test_image_only(self):
         from llmkit.cli_helpers.capability import chat_unsuitable_tag
@@ -2020,6 +2038,8 @@ class TestPhase72Flags:
                 return False
 
         monkeypatch.setattr(cli_client, "_build_client", lambda args: _RecClient())
+        monkeypatch.setattr("llmkit.cli_client.check_model_capability",
+                            lambda *a, **k: (True, ""))
         args = options_for(cli_mod.build_parser().parse_args(
             ["complete", "hi", "--seed", "42", "--retries", "6"]
         ))
@@ -2054,6 +2074,8 @@ class TestPhase72Flags:
                 return False
 
         monkeypatch.setattr(cli_client, "_build_client", lambda args: _RecClient())
+        monkeypatch.setattr("llmkit.cli_client.check_model_capability",
+                            lambda *a, **k: (True, ""))
         args = options_for(cli_mod.build_parser().parse_args(
             ["complete", "hi", "--stream", "--seed", "7", "--retries", "2"]
         ))
@@ -2129,6 +2151,8 @@ class TestPhase72Flags:
                 return False
 
         monkeypatch.setattr(cli_client, "_build_client", lambda args: _RecClient())
+        monkeypatch.setattr("llmkit.cli_client.check_model_capability",
+                            lambda *a, **k: (True, ""))
         # One real user turn, then quit -- the schema must reach
         # client.complete on that turn.
         inputs = iter(["hello", "/quit"])
@@ -2193,6 +2217,8 @@ class TestPrepareChatExtraction:
         from llmkit import LLMClient
         from llmkit import cli_client
         from llmkit.cli_commands import chat as cli_chat
+        monkeypatch.setattr("llmkit.cli_client.check_model_capability",
+                            lambda *a, **k: (True, ""))
         monkeypatch.setattr(cli_client, "_build_client",
                             lambda args: LLMClient())
         state = cli_chat._prepare_chat(self._args())
@@ -2209,10 +2235,11 @@ class TestPrepareChatExtraction:
 
 
 class TestBuildClientEmbedWarning:
-    """``_build_client``'s mock-provider warning now checks the
-    embed model too (``args.embed_model`` / ``LLMKIT_EMBED_MODEL``).
-    Pre-fix it fired on real embed calls, where ``args.model`` is
-    always None (the embed subcommand maps --model to dest=embed_model)."""
+    """``_build_client``'s mock-provider warning checks the
+    embed model too (``args.embed_model`` / ``LLMKIT_EMBED_MODEL``):
+    the embed subcommand maps --model to dest=embed_model, so
+    ``args.model`` is always None on an embed call (args.embed_model
+    is the axis to read)."""
 
     def _args(self, **overrides):
         defaults = dict(
@@ -2508,7 +2535,9 @@ def test_estimate_stdin_binary_maps_usage_error(monkeypatch, capsys):
     from llmkit.cli_parser import build_parser
 
     class _BrokenStdin:
-        def read(self):
+        # The bounded stdin read passes its size cap; the fake still
+        # raises on the first read (the decode face is the contract).
+        def read(self, size=-1):
             raise UnicodeDecodeError(
                 "utf-8", b"\xff", 0, 1, "invalid start byte")
 
@@ -2544,3 +2573,22 @@ def test_capability_listing_failure_routes_through_error_map(
             ["complete", "--model", "mock/helmsman", "hi"]))
     assert cli_run.cmd_complete(opts) == 1
     assert "Error" in capsys.readouterr().err
+
+
+def test_estimate_stdin_rides_the_text_cap(monkeypatch, capsys):
+    """The estimate stdin face rides the same byte cap as --file: a
+    huge pipe is a usage error, never an unbounded read."""
+    import io
+
+    from llmkit.cli_commands.run import cmd_estimate
+    from llmkit.cli_helpers.capped_read import DEFAULT_MAX_TEXT_BYTES
+    from llmkit.cli_helpers.cli_call import EXIT_USAGE_ERROR
+    from llmkit.cli_options import options_for
+    from llmkit.cli_parser import build_parser
+
+    opts = options_for(build_parser().parse_args(["estimate"]))
+    monkeypatch.setattr(
+        "sys.stdin", io.StringIO("x" * (DEFAULT_MAX_TEXT_BYTES + 64)))
+    rc = cmd_estimate(opts)
+    assert rc == EXIT_USAGE_ERROR
+    assert "stdin input exceeds" in capsys.readouterr().err

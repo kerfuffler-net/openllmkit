@@ -69,10 +69,15 @@ class GeminiProvider(LLMProvider):
         stream_timeout: float = 900.0,
         stream_connect_timeout: float = 5.0,
         allow_insecure_http: bool = False,
+        allow_custom_base_url: bool = False,
         **_unused: Any,
     ) -> None:
         # Fail-closed constructor: unknown kwargs raise TypeError at
         # construction (the base-class law), never at first call.
+        # The base-url allowlist: only googleapis.com hosts (or
+        # subdomains) and loopback hosts pass; any other host
+        # refuses typed unless allow_custom_base_url=True (which
+        # logs a warning).
         if _unused:
             raise TypeError(...)
         super().__init__(timeout=timeout, stream_timeout=stream_timeout,
@@ -139,6 +144,20 @@ DEBUG; the semantic composition keys (`allOf`/`anyOf`/`oneOf`/`not`
 and the `if`/`then`/`else` trio) raise `LLMKitRequestError` typed --
 Gemini cannot express them, and stripping a composition key silently
 changes what the schema means.
+
+The ``properties`` value is a NAME map, not a schema object: its
+keys are property names and ride VERBATIM (a parameter literally
+named ``additionalProperties`` or ``oneOf`` is legal and reaches
+Gemini); each item's VALUE walks as a schema and faces the
+strip/compose law. Data-value keys (``const``/``default``/
+``examples``) are VALUES, not schemas -- they ride verbatim whatever
+their shape; ``dependentSchemas`` refuses as semantic composition
+and ``$defs`` strips as boundary metadata.
+
+A 200 body that parses to an array or scalar is a malformed
+envelope: the shared transport's ``parse_json`` refuses a non-object
+body typed, and the parse entries (chat, embed, media) carry the
+same object gate as defense-in-depth below it.
 
 ### Tool choice
 
@@ -407,7 +426,8 @@ def _handle_gemini_sse_event(data, provider_key="gemini",
     for part in parts:
         if part.get("thought") is True and "text" in part:
             # a thought part NEVER enters the answer text; it rides
-            # StreamChunk.reasoning only when the caller asked.
+            # StreamChunk.reasoning carried whenever include_reasoning
+            # is not False (None preserves).
             if include_reasoning is not False:
                 thought += _wire_text(part, "text", provider_key)
         elif "text" in part:
@@ -477,7 +497,7 @@ Request:
 }
 ```
 
-(``_embed_single`` builds this single-text request; ``_build_embed_payload`` builds the ``batchEmbedContents`` shape for multi-text calls.)
+(``_build_embed_single_payload`` builds this single-text request; ``_build_embed_payload`` builds the ``batchEmbedContents`` shape for multi-text calls.)
 
 Response:
 ```json
@@ -516,10 +536,10 @@ batch shape has no top-level model, unlike single-text
 The provider uses `batchEmbedContents` for multi-text embed calls and
 `embedContent` for single-text calls.
 
-Both embed faces verify the returned count: a response whose
-embedding count differs from the requested text count raises
-`LLMKitProviderError` (batch responses are positional; a count
-mismatch would silently mis-align rows).
+Both embed faces refuse an absent `embeddings` list typed (the
+malformed-envelope law). There is no requested-count parity check:
+the parse layer cannot see the request's text count, so a count
+mismatch raise does not exist at this face.
 
 ### Embedding models
 
@@ -558,7 +578,18 @@ Returns:
 
 The listing is paginated transparently: `list_models_full` follows
 `nextPageToken` until the server stops handing one, so a caller reads
-one complete list regardless of server-side page size.
+one complete list regardless of server-side page size. A defensive
+bound stops the walk at 100 pages and raises `LLMKitProviderError`
+(the server never cleared `nextPageToken` in 100 pages) instead of
+following forever.
+
+A listing row the translator refuses typed (`LLMKitProviderError`)
+skips alone: catch-and-logged (a `WARNING` naming the defect), the
+walk continues, and the healthy rows ride on -- the returned catalog
+may be partial, and the warning is the data-quality signal. The
+envelope itself stays fail-loud, and the targeted
+`fetch_model_info` retrieve keeps its own fail-loud face (an honest
+raise per the resolution ladder's law).
 
 Translation to `ModelInfo`:
 
@@ -758,14 +789,15 @@ async def acomplete_stream(self, request: "CompletionRequest"):
 ### list_models / list_models_full
 
 ```python
-def list_models(self) -> list[str]:
-    """GET /v1beta/models — return model IDs."""
-    ...
-
 def list_models_full(self) -> list[ModelInfo]:
     """GET /v1beta/models — return full ModelInfo list."""
-    ...
+    ...  # the only native listing face
 ```
+
+`list_models` rides the composed `ProviderModelListing` default:
+it derives the ID list from `list_models_full()`, sorted and
+deduplicated — Gemini declares `supports_model_list=True` and
+overrides only `list_models_full`.
 
 The provider declares `capabilities =
 ProviderCapabilities(reasoning=True, reasoning_text=True,
@@ -869,8 +901,10 @@ Free tier available — no credit card required. Rate limited.
   (`tools: [{"codeExecution": {}}]`) is passed through if the caller
   includes it in the tools list, but llmkit doesn't model it as a
   first-class tool type.
-- **Multimodal output** (image generation) — out of scope for the
-  initial provider. Text output only.
+- **Multimodal output** (image generation) — initially scoped out;
+  since shipped and live-probed (spec 117: generate_image/
+  agenerate_image ride `generationConfig.responseModalities=["IMAGE"]`,
+  parsed media lifts to `ChatResponse.media`).
 - **Live API** (bidirectional streaming) — out of scope. That's a
   different API surface, not a completion endpoint.
 

@@ -340,13 +340,13 @@ def test_consumer_profile_rides_its_block_under_a_live_headline(tmp_path):
          "models": {"local-live-x": row}},
     ])
     from llmkit.model_info_parse import ModelInfo
-    from llmkit.model_resolve import resolve
+    from llmkit.model_resolve import resolve_outcome
     from llmkit.reasoning import resolve_reasoning
 
     live = ModelInfo(id="local-live-x", provider="ollama",
                      context_window=1000, source="live")
-    merged = resolve("ollama", "local-live-x",
-                     fetch_hook=lambda mid: live, consumer=c)
+    merged = resolve_outcome("ollama", "local-live-x",
+                     fetch_hook=lambda mid: live, consumer=c).info
     assert merged is not None
     assert merged.source == "live"
     assert merged.reasoning_profile == "local-face"

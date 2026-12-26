@@ -82,13 +82,16 @@ outer ``except (httpx.HTTPError, ssl.SSLError)`` arm and map to
 ``LLMKitProviderError`` the same way. ``httpx.ReadTimeout`` from either
 tier (the header read at context entry, or the between-chunk gap
 mid-stream) maps to ``LLMKitStreamTimeoutError`` (the section above).
-Two more outer arms complete the mapping: the ``LLMKitError``
+Three more outer arms complete the mapping: the ``LLMKitError``
 hierarchy re-raises unchanged (the lifecycle still marks errored),
 and any non-transport, non-LLMKit exception inside the provider's
 hooks (a ``step_fn`` or payload-build bug) wraps in
 ``LLMKitProviderError("stream pump failed: ...")`` -- the
 caller-facing streaming contract stays the ``LLMKitError``
-hierarchy, never a raw leak.
+hierarchy, never a raw leak. A ``TypeError`` inside the provider's
+hooks is the delimited third arm: it re-raises BARE (the lifecycle
+marks errored) -- a hook-shape bug is a programming face, not a
+wire error; the deliberately-bare pass-through is the contract.
 
 The template's cleanup contract: the pump generator is closed in
 a ``finally`` -- every exit path (clean, errored, or

@@ -3,8 +3,9 @@ the provider fallthrough; always an int. Built on ``llmkit.model_info`` (rows) a
 ``llmkit.model_resolve`` (the ladder).
 
 ``default_output_cap`` resolves through the ladder's local rungs
-only (``resolve()`` runs with no fetch hook: bundled rows, consumer
-data, then the provider fallthrough -- no network fetch happens
+only (``resolve()`` runs with no fetch hook and no consumer data
+supplied, so the consumer rung cannot fire from this door: bundled
+rows, then the provider fallthrough -- no network fetch happens
 here; the bundled file ships in the wheel). Payload builders wanting
 the live row's cap resolve the row first (fetch hook wired) and call
 :func:`output_cap_for`.
@@ -130,12 +131,15 @@ def output_cap_for(provider: str, info: ModelInfo | None) -> OutputCap:
             return OutputCap(calc, CAP_SOURCE_CALCULATED)
         # No window to calculate from: clamp the provider
         # fallthrough the same way when the row knows its limit.
-        fall = get_lookup(provider).fallthrough_max_tokens()
+        # An unknown key reads the fallthrough (cap machinery on the
+        # per-call path: the completion-never-fails law owns this
+        # face; the strict unknown-key door is the public get_lookup).
+        fall = get_lookup(provider, allow_unknown=True).fallthrough_max_tokens()
         fall = fall if fall is not None else LAST_RESORT_TOKENS
         if _max_out is not None:
             fall = min(fall, _max_out)
         return OutputCap(fall, CAP_SOURCE_FALLTHROUGH)
-    fall = get_lookup(provider).fallthrough_max_tokens()
+    fall = get_lookup(provider, allow_unknown=True).fallthrough_max_tokens()
     return OutputCap(
         fall if fall is not None else LAST_RESORT_TOKENS, CAP_SOURCE_FALLTHROUGH
     )
@@ -144,8 +148,8 @@ def output_cap_for(provider: str, info: ModelInfo | None) -> OutputCap:
 def default_output_cap(provider: str, model_id: str) -> OutputCap:
     """The default output cap for a model id (exact row, else family
     row, else fallthrough). The resolution is pure-local here: no
-    fetch hook is wired, so ``resolve()`` reads bundled/consumer rows
-    and the provider fallthrough -- no listing fetch can ride this
+    fetch hook is wired and no consumer data is supplied, so
+    ``resolve()`` reads bundled rows plus the provider fallthrough -- no listing fetch can ride this
     call. Callers wanting the live row's cap resolve the row first
     (fetch hook wired) and call :func:`output_cap_for`."""
     return output_cap_for(provider, resolve(provider, model_id))

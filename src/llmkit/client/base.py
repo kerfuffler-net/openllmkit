@@ -13,6 +13,7 @@ import dataclasses
 import logging
 import math
 import threading
+import weakref
 from typing import TYPE_CHECKING, Any
 
 from llmkit.client_config import ClientConfig, _env_defaults
@@ -31,8 +32,10 @@ from llmkit.client.usage import (
     _validate_usage_shape as _validate_usage_shape,
 )
 from llmkit.constants import (
+    AUDIO_GENERATION_CAPABILITY,
     COMPLETE_CAPABILITY,
     EMBED_CAPABILITY,
+    IMAGE_GENERATION_CAPABILITY,
     SPEAK_CAPABILITY,
     TRANSCRIBE_CAPABILITY,
     LLMKIT_EMBED_MODEL,
@@ -99,6 +102,19 @@ _CAPABILITY_ENV_HINT: dict[str, str] = {
     EMBED_CAPABILITY: LLMKIT_EMBED_MODEL,
     TRANSCRIBE_CAPABILITY: LLMKIT_TRANSCRIBE_MODEL,
     SPEAK_CAPABILITY: LLMKIT_SPEAK_MODEL,
+    IMAGE_GENERATION_CAPABILITY: LLMKIT_MODEL,
+    AUDIO_GENERATION_CAPABILITY: LLMKIT_MODEL,
+}
+
+# The capability -> default-config-field map, keyed beside the
+# capability table above (ONE dispatch home: adding a defaulted
+# capability edits both tables together -- a capability missing here
+# rides the general default field, never a silently missed chain
+# branch).
+_CAPABILITY_DEFAULT_FIELD: dict[str, str] = {
+    EMBED_CAPABILITY: "_default_embed_model",
+    TRANSCRIBE_CAPABILITY: "_default_transcribe_model",
+    SPEAK_CAPABILITY: "_default_speak_model",
 }
 
 
@@ -150,6 +166,21 @@ def _load_consumer_data(cfg: ClientConfig, default_provider: str | None) -> "dic
                     f"model_data_dir must be str or Path, got "
                     f"{type(_mdd).__name__}"
                 )
+            if _mdd is None and getattr(cfg, "confine_model_data", True):
+                # Containment by default: a config-supplied absolute
+                # path reads an arbitrary file; it refuses typed unless
+                # the caller opts out. Relative paths ride as given (the
+                # caller's CWD-relative configuration); a declared
+                # model_data_dir confines every path regardless.
+                _absolute = [_p for _p in paths if _P(_p).is_absolute()]
+                if _absolute:
+                    raise LLMKitConfigurationError(
+                        f"model_data_files[{prov_key!r}]: "
+                        f"{str(_absolute[0])!r} is absolute; an absolute "
+                        f"consumer path without model_data_dir reads an "
+                        f"arbitrary file -- set model_data_dir to confine "
+                        f"it, or pass confine_model_data=False to opt out"
+                    )
             if _mdd is not None:
                 try:
                     _root = _P(_mdd).resolve()
@@ -229,6 +260,7 @@ class ClientMixin(
         max_message_bytes: int | None = _UNSET,
         max_stream_text: int | None = _UNSET,
         model_data_dir: str | None = _UNSET,
+        confine_model_data: bool | None = _UNSET,
         enforce_transport_audit: bool | None = _UNSET,
     ) -> None:
         # Merge config + individual kwargs: a passed kwarg
@@ -260,6 +292,7 @@ class ClientMixin(
             "max_message_bytes": max_message_bytes,
             "max_stream_text": max_stream_text,
             "model_data_dir": model_data_dir,
+            "confine_model_data": confine_model_data,
             "enforce_transport_audit": enforce_transport_audit,
         }
         overrides: dict[str, Any] = {k: v for k, v in passed.items() if v is not _UNSET}
@@ -332,6 +365,11 @@ class ClientMixin(
         # must not change this client's cost math.
         self._pricing = dict(cfg.pricing) if cfg.pricing is not None else None
         self._providers: dict[str, "LLMProvider"] = {}
+        # Per-key single-flight locks for the provider build door
+        # (the get-once law: concurrent cold-key callers pay ONE
+        # build; the metadata seam's law -- the lock stays
+        # registered).
+        self._provider_singleflight: dict[str, threading.Lock] = {}
         self._closing = False
         # Providers displaced by swap_provider on an async client that still hold a live
         # async client; aclose() awaits their aclose() (a sync close() cannot release them).
@@ -346,18 +384,10 @@ class ClientMixin(
         # (provider, model) until a fetch succeeds again -- a long
         # outage must not produce one WARNING per request.
         self._meta_warned: set[tuple[str, str]] = set()
-        # Metadata-outage memos: the last answer the ladder produced
-        # per (provider, model), plus the stand-in serves since the
-        # last live attempt. None of these is a cache entry: the
-        # resolved-row cache keeps the resolve-once law (successful,
-        # non-degraded results only); the memo spaces the outage's
-        # live refetches and stands in for them between attempts.
-        self._last_known_row: dict[tuple[str, str], Any] = {}
-        self._standin_serves: dict[tuple[str, str], int] = {}
         # ``_lock`` (threading.Lock) guards the provider cache + usage.
-        # The async client's ``_async_lock`` (asyncio.Lock) lives on
-        # AsyncLLMClient alone so the sync client
-        # never allocates one.
+        # The async client's ``_async_lock`` resolves to a per-loop
+        # asyncio.Lock (AsyncIOMixin), so the sync client never
+        # allocates one.
         # Normalize retry settings at the single storage point (a raw
         # None reaching the retry loops would TypeError on the first
         # FAILED attempt): retries=None -> 0 ("no retries"), budget=None
@@ -398,14 +428,15 @@ class ClientMixin(
             )
         chosen = model
         if chosen is None:
-            if capability == EMBED_CAPABILITY:
-                chosen = self._default_embed_model
-            elif capability == TRANSCRIBE_CAPABILITY:
-                chosen = self._default_transcribe_model
-            elif capability == SPEAK_CAPABILITY:
-                chosen = self._default_speak_model
-            else:
-                chosen = self._default_model
+            # ONE dispatch home: the capability -> default-field map
+            # beside the capability table; a capability absent from
+            # the map rides the general default model by design (the
+            # map's comment owns the two-tables edit law).
+            field_name = _CAPABILITY_DEFAULT_FIELD.get(capability)
+            chosen = (
+                getattr(self, field_name) if field_name is not None
+                else self._default_model
+            )
         if chosen is None:
             # LLMKitConfigurationError, not ValueError: this is a
             # configuration error (missing default model) and the
@@ -546,11 +577,38 @@ class AsyncIOMixin(ClientMixin):
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
-        self._async_lock = asyncio.Lock()
+        # Per-loop usage locks: one asyncio.Lock per running event
+        # loop. The cross-loop face is why: a single Lock shared by two
+        # concurrent loops fails the second (its waiters bind to the
+        # first loop's waiter list). The guard makes first-creation
+        # atomic across loops; the placeholder serves the no-loop read
+        # (construction-time introspection) and is never awaited,
+        # because nothing runs without a loop.
+        self._async_locks: weakref.WeakKeyDictionary[
+            asyncio.AbstractEventLoop, asyncio.Lock
+        ] = weakref.WeakKeyDictionary()
+        self._async_locks_guard = threading.Lock()
+        self._async_lock_placeholder = asyncio.Lock()
         # The join-event start lives on the INSTANCE: the class
         # default is only the "no open event" read; lifecycle state
         # is per instance, never shared class state.
         self._aclose_done: "asyncio.Event | None" = None
+
+    @property
+    def _async_lock(self) -> asyncio.Lock:
+        """The usage lock for the CALLING event loop. One Lock shared
+        across concurrent loops fails the second; one Lock per loop
+        keeps each loop's usage accounting mutually excluded without
+        cross-loop coupling."""
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return self._async_lock_placeholder
+        with self._async_locks_guard:
+            lock = self._async_locks.get(loop)
+            if lock is None:
+                lock = self._async_locks[loop] = asyncio.Lock()
+            return lock
 
 
     async def alist_models(self, provider: str | None = None) -> list[str]:

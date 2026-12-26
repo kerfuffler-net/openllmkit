@@ -307,6 +307,16 @@ def _build_responses_payload(
     allowlist passthrough; the typed refusals ride at the top."""
     _refuse_chat_only(seed, stop)
 
+    if options is not None and not isinstance(options, dict):
+        # A non-dict options value (a str raises ValueError, an int
+        # raises TypeError, a pair-list silently mimics a dict) is
+        # caller error: refused typed at the door, never a raw
+        # escape and never a silently-accepted shape. The message
+        # names the dict face it tests (a Mapping that is not a dict
+        # subclasses is not accepted -- one home, one tested face).
+        raise LLMKitRequestError(
+            f"Responses wire: options must be a dict; "
+            f"got {type(options).__name__}")
     opts = dict(options) if options else {}
     unknown = sorted(set(opts) - _OPTIONS_ALLOWED)
     if unknown:
@@ -372,7 +382,7 @@ def _build_responses_payload(
     text_val = payload.get("text")
     if text_val is not None and not isinstance(text_val, dict):
         raise LLMKitRequestError(
-            f"Responses wire: the 'text' option must be an object; "
+            f"Responses wire: the 'text' option must be a dict; "
             f"got {type(text_val).__name__}")
     tf = _format_schema_to_text_format(format_schema)
     if tf is not None:

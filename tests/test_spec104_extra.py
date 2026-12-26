@@ -269,7 +269,7 @@ class TestGeminiStreamingSeedStop:
         assert gc["stopSequences"] == ["END"]
 
     def test_streaming_extended_usage_thoughts(self):
-        """Gemini streaming final chunk: output = candidates + thoughts (D1)."""
+        """Gemini streaming final chunk: output = candidates + thoughts."""
         p = self._provider()
         p._transport._client.stream.return_value = _stream_response(_gemini_sse_lines([
             {"candidates": [{"content": {"parts": [{"text": "hi"}]}, "finishReason": "STOP"}],
@@ -478,7 +478,7 @@ class TestExtendedUsageEdgeCases:
             "cached_input_tokens": 50,
             "cache_creation_input_tokens": 10,
         }, cost=None)
-        # Gemini call (D1: thoughts ride reasoning_tokens)
+        # Gemini call (thoughts ride reasoning_tokens)
         usage = usage.accumulated("gemini-2.5-flash", {
             "input_tokens": 50, "output_tokens": 30,
             "reasoning_tokens": 15,

@@ -24,6 +24,8 @@ from llmkit.client_engine import (
     _CompleteOp,
     _EmbedImagesOp,
     _EmbedOp,
+    _GenerateAudioOp,
+    _GenerateImageOp,
     _TranscribeOp,
     _execute_complete_async,
     _execute_complete_stream_async,
@@ -33,6 +35,10 @@ from llmkit.client_engine import (
     _execute_embed_images_async,
     _execute_embed_images_sync,
     _execute_embed_sync,
+    _execute_generate_audio_async,
+    _execute_generate_image_async,
+    _execute_generate_audio_sync,
+    _execute_generate_image_sync,
     _execute_speak_async,
     _execute_speak_sync,
     _execute_transcribe_async,
@@ -65,10 +71,11 @@ class LLMClient(SyncIOMixin):
       safe to call concurrently from multiple threads on the
       same ``LLMClient`` instance.
     - ``embed_images()``, ``transcribe()``, and ``speak()`` resolve
-      through the same client machinery as ``embed()``; the local
-      routes are deterministic, retry-free, and usage-free, and
-      add no client-side lock beyond that machinery -- the
-      execution's own concurrency face is the onnx provider's.
+      through the same client machinery as ``embed()``. The onnx
+      routes are deterministic, retry-free, and usage-free; the
+      gemini media doors ride the network (one typed wire call, the
+      engine's no-retry lane kept). Each provider's docstring names
+      its own face.
 
     Example::
 
@@ -239,14 +246,15 @@ class LLMClient(SyncIOMixin):
         model: str | None = None,
         language: str | None = None,
     ) -> "TranscriptionResult | list[TranscriptionResult]":
-        """Transcribe audio bytes to text (local route).
+        """Transcribe audio bytes to text.
 
-        Local ONNX route: no retries (deterministic local calls do
-        not fail transiently), no token usage (the provider reports
-        audio seconds). ``model`` must be an ``onnx/<model-id>``
-        string with a ``task: "transcription"`` entry; ``model=None``
-        uses ``LLMKIT_TRANSCRIBE_MODEL``. ``language`` optionally
-        forces the language (skipping auto-detection). Returns a
+        Provider-generic: the onnx route is local (no retries,
+        deterministic, usage-free); a provider implementation may
+        ride the network instead (gemini: one typed
+        ``generateContent`` call on a transcribe-capable model).
+        ``model=None`` uses ``LLMKIT_TRANSCRIBE_MODEL``.
+        ``language`` optionally forces the language (skipping
+        auto-detection). Returns a
         :class:`~llmkit.types.TranscriptionResult` for bytes input,
         or a list of them for list input.
         """
@@ -263,18 +271,22 @@ class LLMClient(SyncIOMixin):
         volume: float | None = None,
         sentence_pause_s: float | None = None,
         comma_pause_s: float | None = None,
+        voice: str | None = None,
     ) -> "SynthesisResult":
-        """Synthesize text to WAV audio bytes (local route).
+        """Synthesize text to WAV audio bytes.
 
-        Local ONNX route: no retries (deterministic local calls do
-        not fail transiently), no token usage. ``model`` must be an
-        ``onnx/<model-id>`` string with a ``task: "synthesis"``
-        entry; ``model=None`` uses ``LLMKIT_SPEAK_MODEL``. The knobs
+        Provider-generic: the onnx route is local (no retries,
+        deterministic, usage-free); a provider implementation may
+        ride the network instead (gemini: one typed
+        ``generateContent`` call on a TTS model, the voice seat via
+        ``voice``). ``model=None`` uses ``LLMKIT_SPEAK_MODEL``. The knobs
         ride to the provider as one ``options`` dict: ``speed``
         (1.0 = native pace; < 1.0 faster, > 1.0 slower), ``volume``
         (1.0 = native loudness), ``sentence_pause_s`` (silence
         inserted between sentences), ``comma_pause_s`` (silence at
-        clause boundaries -- comma, semicolon, colon). Returns
+        clause boundaries -- comma, semicolon, colon), ``voice``
+        (a provider with a selectable voice face; a provider that
+        reads the voice from the model refuses it typed). Returns
         :class:`~llmkit.types.SynthesisResult`.
         """
         return _execute_speak_sync(
@@ -286,6 +298,74 @@ class LLMClient(SyncIOMixin):
                 volume=volume,
                 sentence_pause_s=sentence_pause_s,
                 comma_pause_s=comma_pause_s,
+                voice=voice,
+            ),
+        )
+
+    def generate_image(
+        self,
+        text: str,
+        *,
+        model: str | None = None,
+        input: bytes | str | None = None,
+        options: dict[str, Any] | None = None,
+        retries: int | None = None,
+        retry_budget: float | None = None,
+        retry_backoff: float | None = None,
+    ) -> "ChatResponse":
+        """Generate an image for ``text``; the answer rides the response.
+
+        The wire is a completion on a generation-capable model: the
+        model row must declare ``image_output`` (the engine gate refuses
+        a row without it, typed, before any wire call or retry spend).
+        ``input`` present is the edit face: image bytes (or a path --
+        the engine reads it and sniffs the media type at the door) ride
+        beside the prompt, and the model row must also declare
+        ``image_edit`` (the engine gate refuses typed before any
+        spend). ``model=None`` follows the completion default chain
+        (``default_model`` / ``LLMKIT_MODEL``). ``options`` rides the
+        provider's known option set; unknown keys refuse typed.
+        Returns
+        :class:`~llmkit.types.ChatResponse` -- prose on ``text``,
+        generated bytes on ``media``.
+        """
+        return _execute_generate_image_sync(
+            self,
+            _GenerateImageOp(
+                model=model, text=text, input=input, options=options,
+                retries=retries, retry_budget=retry_budget,
+                retry_backoff=retry_backoff,
+            ),
+        )
+
+    def generate_audio(
+        self,
+        text: str,
+        *,
+        model: str | None = None,
+        options: dict[str, Any] | None = None,
+        retries: int | None = None,
+        retry_budget: float | None = None,
+        retry_backoff: float | None = None,
+    ) -> "ChatResponse":
+        """Generate music for ``text``; the answer rides the response.
+
+        The music door (the audio_output capability): the model row
+        must declare ``audio_output`` (the engine gate refuses typed
+        before any wire call or retry spend) -- a distinct task and
+        door from voice synthesis (``speak``). ``options`` rides the
+        provider's known option set; unknown keys refuse typed.
+        ``model=None`` follows the completion default chain
+        (``default_model`` / ``LLMKIT_MODEL``). Returns
+        :class:`~llmkit.types.ChatResponse` -- prose on ``text``,
+        generated audio on ``media``.
+        """
+        return _execute_generate_audio_sync(
+            self,
+            _GenerateAudioOp(
+                model=model, text=text, options=options,
+                retries=retries, retry_budget=retry_budget,
+                retry_backoff=retry_backoff,
             ),
         )
 
@@ -294,6 +374,17 @@ class LLMClient(SyncIOMixin):
 
     def __exit__(self, *exc: object) -> None:
         self.close()
+
+
+def _provider_label(prov: "LLMProvider") -> str:
+    """The sweep label, once and guarded: a provider whose
+    provider_key is unusable releases under the constant label --
+    the read never rides an exception handler and can never abort
+    a sweep (the release policy's twin face)."""
+    try:
+        return prov.provider_key
+    except Exception:
+        return "<provider with an unusable provider_key>"
 
 
 class AsyncLLMClient(AsyncIOMixin):
@@ -309,15 +400,17 @@ class AsyncLLMClient(AsyncIOMixin):
     contention, and overrides the sync ``close()`` teardown for its
     displaced-provider bookkeeping. ``aclose()`` is an addition on
     this class -- the sync client has no ``aclose`` to override.
-    ``_async_lock`` is created here, on
-    :class:`AsyncLLMClient` only -- the sync
-    client does not allocate an asyncio.Lock it never uses.
+    ``_async_lock`` resolves to a per-loop asyncio.Lock on
+    :class:`AsyncLLMClient` only -- the sync client does not
+    allocate an asyncio.Lock it never uses.
 
     SINGLE-MODE RULE: usage accounting is guarded
     by the asyncio lock on this client and by a threading lock on the
     sync client, by design. Use one client instance from one
     mode: do not mix sync and async calls on the same instance, or
-    concurrent usage updates are not mutually excluded.
+    concurrent usage updates are not mutually excluded. One instance
+    serves one event loop: the asyncio lock is per-loop, so a second
+    loop would race the usage swap.
 
     Example::
 
@@ -478,8 +571,8 @@ class AsyncLLMClient(AsyncIOMixin):
         language: str | None = None,
     ) -> "TranscriptionResult | list[TranscriptionResult]":
         """Async transcribe of audio bytes. Same
-        semantics as :meth:`LLMClient.transcribe`; deterministic
-        local call, no retry loop.
+        semantics as :meth:`LLMClient.transcribe`; provider-generic
+        (onnx local; gemini rides the network), no retry loop.
         """
         return await _execute_transcribe_async(
             self, _TranscribeOp(model=model, audio=audio, language=language),
@@ -494,9 +587,11 @@ class AsyncLLMClient(AsyncIOMixin):
         volume: float | None = None,
         sentence_pause_s: float | None = None,
         comma_pause_s: float | None = None,
+        voice: str | None = None,
     ) -> "SynthesisResult":
         """Async speak of text. Same semantics as
-        :meth:`LLMClient.speak`; deterministic local call, no retry
+        :meth:`LLMClient.speak`; provider-generic (onnx local;
+        gemini rides the network), no retry
         loop, worker-thread hop so the loop keeps serving.
         """
         return await _execute_speak_async(
@@ -508,6 +603,55 @@ class AsyncLLMClient(AsyncIOMixin):
                 volume=volume,
                 sentence_pause_s=sentence_pause_s,
                 comma_pause_s=comma_pause_s,
+                voice=voice,
+            ),
+        )
+
+    async def agenerate_image(
+        self,
+        text: str,
+        *,
+        model: str | None = None,
+        input: bytes | str | None = None,
+        options: dict[str, Any] | None = None,
+        retries: int | None = None,
+        retry_budget: float | None = None,
+        retry_backoff: float | None = None,
+    ) -> "ChatResponse":
+        """Async generate of an image. Same semantics as
+        :meth:`LLMClient.generate_image`; carries the standard retry
+        loop (asyncio backoff). The ``input`` face is the edit arm
+        (the sync twin's law).
+        """
+        return await _execute_generate_image_async(
+            self,
+            _GenerateImageOp(
+                model=model, text=text, input=input, options=options,
+                retries=retries, retry_budget=retry_budget,
+                retry_backoff=retry_backoff,
+            ),
+        )
+
+    async def agenerate_audio(
+        self,
+        text: str,
+        *,
+        model: str | None = None,
+        options: dict[str, Any] | None = None,
+        retries: int | None = None,
+        retry_budget: float | None = None,
+        retry_backoff: float | None = None,
+    ) -> "ChatResponse":
+        """Async generate of music/audio. Same semantics as
+        :meth:`LLMClient.generate_audio`; carries the standard retry
+        loop (asyncio backoff).
+        """
+        return await _execute_generate_audio_async(
+            self,
+            _GenerateAudioOp(
+                model=model, text=text, options=options,
+                retries=retries, retry_budget=retry_budget,
+                retry_backoff=retry_backoff,
             ),
         )
 
@@ -522,7 +666,7 @@ class AsyncLLMClient(AsyncIOMixin):
             if self._closing:
                 return
             live = [
-                p.provider_key for p in [*self._providers.values(), *self._displaced_async]
+                _provider_label(p) for p in [*self._providers.values(), *self._displaced_async]
                 if provider_has_live_async_client(p)
             ]
             if live:
@@ -538,13 +682,18 @@ class AsyncLLMClient(AsyncIOMixin):
             # too -- aclose() drains this list.
             providers += self._displaced_async
             self._displaced_async.clear()
+        # The ONE release policy + the identity dedupe, same as the
+        # sync client's sweep: one close per live instance no matter
+        # under how many keys it was registered, and a provider whose
+        # provider_key is unusable releases under a constant -- the
+        # label read never rides an exception handler.
+        _released: set[int] = set()
         for prov in providers:
-            try:
-                prov.close()
-            except Exception as e:
-                self._log.warning(
-                    "error closing provider %s: %s", prov.provider_key, e
-                )
+            if id(prov) in _released:
+                continue
+            self._release_provider(
+                prov, _provider_label(prov), "close", skip_shared=False)
+            _released.add(id(prov))
 
     async def aclose(self) -> None:
         """Close all providers: sync + async clients.
@@ -612,8 +761,20 @@ class AsyncLLMClient(AsyncIOMixin):
             # is no completion event to join and the sync close owns
             # every provider -- claim nothing, change no state.
             return
+        # The ONE release policy's label read, once, guarded, with the
+        # identity dedupe: one instance under two keys releases
+        # exactly once per pass, and a provider whose provider_key is
+        # unusable releases under a constant -- the sync close sweep's
+        # twin (no exception handler re-reads the key).
+        labeled: list[tuple["LLMProvider", str]] = []
+        _seen: set[int] = set()
+        for prov in providers:
+            if id(prov) in _seen:
+                continue
+            _seen.add(id(prov))
+            labeled.append((prov, _provider_label(prov)))
         try:
-            for prov in providers:
+            for prov, key in labeled:
                 try:
                     # The sync close() may do blocking I/O (closing an httpx.Client); run it
                     # in a worker thread so the event loop keeps serving other tasks during teardown.
@@ -621,17 +782,17 @@ class AsyncLLMClient(AsyncIOMixin):
                 except Exception:
                     self._log.warning(
                         "error closing provider %s (sync)",
-                        prov.provider_key,
+                        key,
                         exc_info=True,
                     )
             async with self._async_lock:
-                for prov in providers:
+                for prov, key in labeled:
                     try:
                         await prov.aclose()
                     except Exception:
                         self._log.warning(
                             "error closing provider %s (async)",
-                            prov.provider_key,
+                            key,
                             exc_info=True,
                         )
             # The straggler sweep: a request in flight during the drain
@@ -640,7 +801,7 @@ class AsyncLLMClient(AsyncIOMixin):
             # own lock, not the client's). An idempotent aclose()
             # releases born-while-draining resources -- a silent leak
             # is never the honest state.
-            for prov in providers:
+            for prov, key in labeled:
                 if provider_has_live_async_client(prov):
                     try:
                         await prov.aclose()
@@ -649,14 +810,14 @@ class AsyncLLMClient(AsyncIOMixin):
                             "provider %s born an async client during "
                             "teardown; its re-aclose failed -- the async "
                             "resources are released to the process",
-                            prov.provider_key,
+                            key,
                             exc_info=True,
                         )
                     else:
                         self._log.warning(
                             "provider %s born an async client during "
                             "teardown; aclosed it in the straggler sweep",
-                            prov.provider_key,
+                            key,
                         )
         finally:
             # Task cancellation unwinds as BaseException past the

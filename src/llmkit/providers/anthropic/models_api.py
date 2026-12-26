@@ -30,6 +30,8 @@ from llmkit.models import translate_anthropic_entry
 # eviction idiom as _MODEL_CAPS_MAX.
 _FETCH_INFO_CACHE_MAX: int = 256
 
+from llmkit.providers.concurrency import _idle_singleflight_sweep
+
 
 # The listing walk's page bound: the real catalog grows page by
 # page, not without end -- a hostile server that never clears
@@ -212,11 +214,15 @@ class AnthropicModelsApi(AnthropicModelsApiHost):
                 hit = self._fetch_info_cache.get(model_id)
                 if hit is not None:
                     return self._private_info_copy(hit)
-            try:
-                return self._fetch_model_info_uncached(model_id)
-            finally:
-                with self._lock:
-                    self._fetch_inflight.pop(model_id, None)
+            # No pop in the holder's finally: the per-id flight
+            # lock stays registered (the metadata seam's law) --
+            # queued callers serialize behind the holder and
+            # re-check the cache; popping a HELD lock here would
+            # let a latecomer spin a second lock while a waiter
+            # still holds the first (a duplicate /v1/models/{id}
+            # fetch).
+            _idle_singleflight_sweep(self._fetch_inflight, self._lock)
+            return self._fetch_model_info_uncached(model_id)
 
     def _fetch_model_info_uncached(self, model_id: str) -> "ModelInfo | None":
         """One GET + translate + bounded cache store (see fetch_model_info)."""

@@ -439,7 +439,8 @@ def _extract_usage(
         u = data["usage"] if isinstance(data["usage"], dict) else {}
         _require_usage_shape(u, provider_key)
         # Canonical shape via the shared helper -- one home for the
-        # 6-key set instead of independent copies per extractor.
+        # 5-key set (CANONICAL_USAGE_KEYS) instead of independent
+        # copies per extractor.
         usage = empty_usage()
         usage["input_tokens"] = u.get(_WIRE_USAGE_PROMPT_TOKENS)
         usage["output_tokens"] = u.get(_WIRE_USAGE_COMPLETION_TOKENS)

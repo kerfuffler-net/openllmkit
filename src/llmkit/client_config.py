@@ -72,9 +72,21 @@ class ClientConfig:
     # When set, every model_data_files path must resolve (symlinks
     # and ".." followed) inside this directory.
     model_data_dir: str | None = None
+    # Consumer-data containment default: an absolute model_data_files
+    # path refuses without model_data_dir (a config-supplied absolute
+    # path is an arbitrary file read). False opts out of that refusal.
+    # The knob governs the no-root face only: a declared model_data_dir
+    # confines every path regardless. Relative paths stay the
+    # consumer's CWD-relative configuration -- not confined (a ".."
+    # component reads outside the CWD).
+    confine_model_data: bool = True
 
     def validate(self) -> None:
-        """Validate the config's own values (the retry parameters).
+        """Validate the config's own values: the retry parameters, the
+        size caps, and the option-shape law (``provider_configs``
+        entries are dicts whose ``type`` is a string or None, the
+        ``pricing`` table is a dict, the audit knob is a bool) --
+        fail-loud at construction.
 
         A config with no default provider or model is legal: a client may route
         every call explicitly with ``model="provider/model"``. Nothing fails
@@ -169,6 +181,11 @@ class ClientConfig:
             raise LLMKitConfigurationError(
                 f"enforce_transport_audit must be a bool, got "
                 f"{self.enforce_transport_audit!r}"
+            )
+        if not isinstance(self.confine_model_data, bool):
+            raise LLMKitConfigurationError(
+                f"confine_model_data must be a bool, got "
+                f"{self.confine_model_data!r}"
             )
 
     @classmethod

@@ -449,7 +449,9 @@ def _sse_billing_codes(provider_key: str) -> frozenset[str]:
     """
     from llmkit.model_info import get_lookup
 
-    return get_lookup(provider_key).billing_codes()
+    # An unknown key reads the empty allowlist: classification
+    # degrades to not-billing and never replaces the error face.
+    return get_lookup(provider_key, allow_unknown=True).billing_codes()
 
 
 def _handle_error(data: dict[str, Any], provider_key: str) -> NoReturn:

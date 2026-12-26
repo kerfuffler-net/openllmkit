@@ -44,16 +44,23 @@ BY DESIGN (fail-closed), and that law stays untouched.
   linked by `call_id`.
 - Tools ride the FLAT function shape (`{"type": "function", "name",
   "description", "parameters"}`); a named `tool_choice` rides the
-  FLAT dict (the chat wire's nested envelope does not ride).
+  FLAT dict (the chat wire's nested envelope does not ride). A
+  `ToolChoice` carrying `disable_parallel_tool_use=True`
+  translates to `parallel_tool_calls: False` on the wire; a
+  `parallel_tool_calls` OPTION passed beside it refuses typed
+  (`LLMKitRequestError`) -- one face per wire knob.
 - Options ride a per-wire allowlist (fail-closed: unknown keys refuse
-  typed). The chat token faces (`max_tokens`,
+  typed): beside the chat token faces it admits temperature, top_p
+  (both with the shared numeric gate), instructions, text,
+  parallel_tool_calls, truncation, prompt_cache_key, user,
+  service_tier, safety_identifier, metadata, verbosity. The chat token faces (`max_tokens`,
   `max_completion_tokens`) map onto `max_output_tokens`; both at
   `max_output_tokens`; both at once refuses. A caller ask below
   the route's declared minimum output (the bundled route-keyed
   `minimum_output_cap` row) lifts UP to the floor -- clamp-up-only,
   never down; a route with no declared row never clamps; the lift
   warns naming the floor. State faces (`previous_response_id`,
-  `store`, `call_id`, the encrypted-reasoning replay through the
+  `store`, the encrypted-reasoning replay through the `include`
   allowlist) pass through verbatim.
 - `stop` and `seed` REFUSE typed (`LLMKitRequestError`): the
   Responses wire carries neither (verified against the official SDK's
@@ -76,7 +83,10 @@ BY DESIGN (fail-closed), and that law stays untouched.
   raises the provider's error detail typed; tool-call output rides
   finish_reason `tool_calls` (the shared vocabulary; the
   finish_reason table is aliased to openai's at construction, the
-  vllm precedent).
+  vllm precedent). A mid-stream `error` event raises a typed
+  `LLMKitProviderError` from the pump -- exactly like a failed
+  status, so a mid-stream provider error never reads as a network
+  cut-off.
 
 ## Shared-layer additive rows (one face each, no behavior change)
 
@@ -85,7 +95,6 @@ BY DESIGN (fail-closed), and that law stays untouched.
 - `llmkit.orchestration` `_reasoning_tokens`: the wire's usage carries the
   reasoning count under `output_tokens_details` (the chat wire's
   `completion_tokens_details` is the chat spelling).
-- `llmkit.provider` `_EMBED_TIER_LABELS`: the label row.
 - `llmkit.model_info.get_lookup`: the data alias (see above).
 
 

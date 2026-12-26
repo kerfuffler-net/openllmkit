@@ -1,6 +1,7 @@
 """``MockLLMProvider`` — deterministic, no-network provider for tests.
 
-Ships with four mock models (helmsman, navigator, lookout, compass) so
+Ships with six mock models (helmsman, navigator, lookout, compass,
+canvas, sketch) so
 any package built on llmkit can run its full test suite without hitting
 a real LLM or spending API credits.
 
@@ -23,13 +24,23 @@ from llmkit.request import CompletionRequest
 from typing import TYPE_CHECKING, Any, AsyncGenerator, Generator
 from contextlib import contextmanager
 
-from llmkit.errors import LLMKitConfigurationError
+from llmkit.errors import LLMKitConfigurationError, LLMKitRequestError
 from llmkit.messages import Message
 from llmkit.model_info import ModelInfo
 from llmkit.provider import _apply_include_reasoning, LLMProvider
 from llmkit.capabilities import ProviderCapabilities
 from llmkit.types import ChatResponse, StreamChunk, empty_usage
-from llmkit.providers.mock.data import CallRecord, _MOCK_MODELS, _MOCK_MODEL_IDS, _default_chat_response, _default_stream_chunks
+from llmkit.constants import AUDIO_GENERATION_CAPABILITY, IMAGE_EDIT_CAPABILITY, IMAGE_GENERATION_CAPABILITY
+from llmkit.providers.mock.data import (
+    CallRecord,
+    _MOCK_MODELS,
+    _default_music_media,
+    _MOCK_MODEL_IDS,
+    _default_chat_response,
+    _default_image_media,
+    _default_mock_usage,
+    _default_stream_chunks,
+)
 from llmkit.providers.mock.transport import _MockHttpClient, _MockProviderTransport, _mock_build_embed_payload, _mock_build_payload, _mock_parse_complete, _mock_parse_embed
 
 if TYPE_CHECKING:
@@ -44,9 +55,12 @@ if TYPE_CHECKING:
 class MockLLMProvider(LLMProvider):
     """Deterministic, no-network LLM provider for tests.
 
-    Ships with four mock models: ``helmsman`` (vision + tools +
+    Ships with six mock models: ``helmsman`` (vision + tools +
     structured output), ``navigator`` (tools + thinking), ``lookout``
-    (lightweight completion + tools), ``compass`` (embedding-only).
+    (lightweight completion + tools), ``compass`` (embedding-only),
+    ``canvas`` (image generation, the edit face, the music face),
+    ``sketch`` (image generation without the edit face -- the edit
+    and music refusals' live face).
 
     Two response modes:
 
@@ -112,11 +126,7 @@ class MockLLMProvider(LLMProvider):
         # any config kwarg (base_url, api_key, timeout, ...) is a
         # mistake -- fail loud at construction instead of silently
         # ignoring it.
-        if _unused:
-            raise TypeError(
-                f"MockLLMProvider got unexpected keyword argument(s): "
-                f"{', '.join(sorted(_unused))}"
-            )
+        self._reject_unknown_kwargs(_unused)
         super().__init__()
         self.responses = responses or {}
         if isinstance(embed_dim, bool) or not isinstance(embed_dim, int):
@@ -176,14 +186,18 @@ class MockLLMProvider(LLMProvider):
             self._fail_count = n
 
     def _check_fail(self) -> None:
-        """Raise the pending error if one is set, then decrement count."""
+        """Raise the pending error; the count decrements first, and the
+        pending slot clears on the last shot."""
         with self._state_lock:
             if self._pending_error is not None and self._fail_count > 0:
                 err = self._pending_error  # save before clearing
                 self._fail_count -= 1
                 if self._fail_count == 0:
                     self._pending_error = None
-                raise err
+                # Same instance (the script pins identity), but the
+                # accumulated chain resets per raise: N raises leave
+                # one frame at the current site, not a growing chain.
+                raise err.with_traceback(None) from err.__cause__
 
     def _check_responses_exception(self, key: str) -> None:
         """If responses[key] is an Exception instance, raise it.
@@ -346,11 +360,13 @@ class MockLLMProvider(LLMProvider):
         )
 
     def _require_stream_script(self, canned: Any) -> None:
-        """A scripted ``responses["complete_stream"]`` must be a sequence
-        of ``StreamChunk``: a dict, a ``ChatResponse``, a bare string
-        (it would stream per-character), or a callable refuses typed;
-        the rows' own element types are the script's contract (spec
-        099: callables are unsupported for streaming)."""
+        """A scripted ``responses["complete_stream"]`` must be an iterable
+        of ``StreamChunk`` (list, tuple, or generator -- a generator's
+        body runs under the recording context): a dict, a
+        ``ChatResponse``, a bare string (it would stream
+        per-character), a non-iterable object, or a callable refuses
+        typed; the rows' own element types are the script's contract
+        (spec 099: callables are unsupported for streaming)."""
         if isinstance(canned, (dict, ChatResponse, str)):
             raise LLMKitConfigurationError(
                 "mock responses['complete_stream'] must be a "
@@ -363,6 +379,16 @@ class MockLLMProvider(LLMProvider):
                 "fixed sequences; use a re-iterable sequence "
                 "or a generator"
             )
+        try:
+            iter(canned)
+        except TypeError:
+            # The callers gate None before this check: a non-iterable
+            # script would otherwise escape as a bare TypeError at
+            # iteration time.
+            raise LLMKitConfigurationError(
+                "mock responses['complete_stream'] must be an iterable "
+                f"of StreamChunk; got {type(canned).__name__}"
+            ) from None
 
     def _require_supported_complete_value(self) -> None:
         """A scripted ``responses["complete"]`` of an unsupported type is a scripting mistake: refuse it
@@ -545,6 +571,170 @@ class MockLLMProvider(LLMProvider):
             record.response = resp
             return resp
 
+    def generate_image(
+        self, model: str, text: str, *,
+        input: bytes | None = None,
+        input_mime: str | None = None,
+        options: dict[str, Any] | None = None,
+    ) -> ChatResponse:
+        """Canned or default image generation; records the call.
+
+        The default face returns prose beside a small MediaBlock;
+        ``responses["generate_image"]`` scripts a canned ChatResponse or
+        a canned exception; any other scripted value refuses typed
+        (fail-loud -- the completion face's scripting doctrine). No
+        callable face rides this method (the completion face owns
+        callable scripting). The ``input``/``input_mime`` pair is the
+        edit face, resolved by the engine -- recorded and gated here.
+        """
+        record = CallRecord(
+            method="generate_image", model=model, options=options,
+            inputs=None if input is None else ((input, input_mime or ""),),
+        )
+        with self._record_call(record):
+            return self._generate_image_body(
+                record, model, text, input, input_mime, options)
+
+    async def agenerate_image(
+        self, model: str, text: str, *,
+        input: bytes | None = None,
+        input_mime: str | None = None,
+        options: dict[str, Any] | None = None,
+    ) -> ChatResponse:
+        """Async twin of :meth:`generate_image` (deterministic,
+        in-process: no event-loop hop -- the mock sleeps nowhere).
+        Records under its own ``agenerate_image`` method name; the
+        edit face rides the same resolved pair."""
+        record = CallRecord(
+            method="agenerate_image", model=model, options=options,
+            inputs=None if input is None else ((input, input_mime or ""),),
+        )
+        with self._record_call(record):
+            return self._generate_image_body(
+                record, model, text, input, input_mime, options)
+
+    def _generate_image_body(
+        self, record: CallRecord, model: str, text: str,
+        input: bytes | None, input_mime: str | None,
+        options: dict[str, Any] | None,
+    ) -> ChatResponse:
+        """The shared generate_image body (row gate, error simulation,
+        scripted-or-default face); the twins own their records."""
+        # The runtime row's verdict is the gate for named mock
+        # models (image_output or not); unknown ids ride the
+        # mock's test-utility trust doctrine.
+        row = next((m for m in _MOCK_MODELS if m.id == model), None)
+        if row is not None and not row.capabilities.get(
+            IMAGE_GENERATION_CAPABILITY, False
+        ):
+            raise self._not_supported(
+                IMAGE_GENERATION_CAPABILITY,
+                f"mock/{model} does not declare image_output; use mock/canvas",
+            )
+        # The edit gate: a named row without image_edit refuses the
+        # edit face typed before any artifact; the pair must be
+        # complete (the engine is the resolver -- the provider never
+        # re-sniffs).
+        if input is not None:
+            if not input_mime:
+                raise LLMKitRequestError(
+                    "mock generate_image: input_mime is required with "
+                    "input (the engine hands the resolved pair)")
+            if row is not None and not row.capabilities.get(
+                IMAGE_EDIT_CAPABILITY, False
+            ):
+                raise self._not_supported(
+                    IMAGE_EDIT_CAPABILITY,
+                    f"mock/{model} does not declare image_edit; "
+                    "use mock/canvas",
+                )
+        self._check_fail()
+        self._check_responses_exception("generate_image")
+        with self._state_lock:
+            val = self.responses.get("generate_image")
+        if isinstance(val, ChatResponse):
+            record.response = val
+            return val
+        if val is not None:
+            raise LLMKitConfigurationError(
+                f"mock responses[\"generate_image\"] must be a ChatResponse or "
+                f"an exception, got {type(val).__name__}"
+            )
+        resp = ChatResponse(
+            text=f"Mock canvas: {text[:60]}",
+            media=_default_image_media(),
+            raw={}, model=model, provider="mock",
+            usage=_default_mock_usage(text),
+            finish_reason="stop",
+        )
+        record.response = resp
+        return resp
+
+    def generate_audio(
+        self, model: str, text: str, *,
+        options: dict[str, Any] | None = None,
+    ) -> ChatResponse:
+        """Canned or default music generation; records the call.
+
+        The music face (``audio_output``): scripting and the default
+        follow the image door's doctrine (``responses["generate_audio"]
+        `` scripts a canned ChatResponse or a canned exception); no
+        callable face rides this method.
+        """
+        record = CallRecord(method="generate_audio", model=model, options=options)
+        with self._record_call(record):
+            return self._generate_audio_body(record, model, text, options)
+
+    async def agenerate_audio(
+        self, model: str, text: str, *,
+        options: dict[str, Any] | None = None,
+    ) -> ChatResponse:
+        """Async twin of :meth:`generate_audio` (deterministic,
+        in-process: no event-loop hop -- the mock sleeps nowhere).
+        Records under its own ``agenerate_audio`` method name."""
+        record = CallRecord(method="agenerate_audio", model=model, options=options)
+        with self._record_call(record):
+            return self._generate_audio_body(record, model, text, options)
+
+    def _generate_audio_body(
+        self, record: CallRecord, model: str, text: str,
+        options: dict[str, Any] | None,
+    ) -> ChatResponse:
+        """The shared generate_audio body (row gate, error simulation,
+        scripted-or-default face); the twins own their records."""
+        # The runtime row's verdict is the gate for named mock
+        # models; unknown ids ride the mock's test-utility trust
+        # doctrine.
+        row = next((m for m in _MOCK_MODELS if m.id == model), None)
+        if row is not None and not row.capabilities.get(
+            AUDIO_GENERATION_CAPABILITY, False
+        ):
+            raise self._not_supported(
+                AUDIO_GENERATION_CAPABILITY,
+                f"mock/{model} does not declare audio_output; use mock/canvas",
+            )
+        self._check_fail()
+        self._check_responses_exception("generate_audio")
+        with self._state_lock:
+            val = self.responses.get("generate_audio")
+        if isinstance(val, ChatResponse):
+            record.response = val
+            return val
+        if val is not None:
+            raise LLMKitConfigurationError(
+                f"mock responses[\"generate_audio\"] must be a ChatResponse or "
+                f"an exception, got {type(val).__name__}"
+            )
+        resp = ChatResponse(
+            text=f"Mock lyria: {text[:60]}",
+            media=_default_music_media(),
+            raw={}, model=model, provider="mock",
+            usage=_default_mock_usage(text),
+            finish_reason="stop",
+        )
+        record.response = resp
+        return resp
+
     def complete_stream(self, request: "CompletionRequest") -> Generator[StreamChunk, None, None]:
         """Yield canned streaming chunks. Records the call.
 
@@ -664,7 +854,7 @@ class MockLLMProvider(LLMProvider):
                 result = list(scripted)
                 record.response = result
                 return result
-            # Start with the 4 mock models. The mock has no bundled data, so its
+            # Start with the 6 mock models. The mock has no bundled data, so its
             # rows are the whole truth: declare each capability set exhaustive so
             # compose() keeps them (spec 050).
             infos = [ModelInfo(**m.to_dict()) for m in _MOCK_MODELS]

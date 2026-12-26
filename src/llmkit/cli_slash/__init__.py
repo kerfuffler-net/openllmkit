@@ -21,8 +21,9 @@ The per-command handler functions are dispatched through a
 single table. Each handler takes a :class:`ReplState` and the argument
 string, and returns a :class:`SlashResult`.
 The REPL loop calls ``handle_slash_command(line, state)`` and
-reads ``result.handled`` / ``result.should_quit`` / prints
-``result.messages`` to stderr.
+branches on ``result.should_quit`` (exit if True); the
+``handle_slash_command`` dispatcher prints ``result.messages``
+itself, so the REPL loop must not print them again.
 """
 
 from __future__ import annotations
@@ -129,10 +130,12 @@ def handle_slash_command(
     state: ReplState,
 ) -> SlashResult:
     """Public entry point: parse ``line`` and dispatch to a handler.
-
     Returns a :class:`SlashResult`. The REPL loop reads
-    ``result.handled`` (skip-to-model if False), ``result.should_quit``
-    (exit if True), and prints ``result.messages`` to stderr.
+    ``result.should_quit`` (exit if True) and continues its
+    next iteration; it does not branch on ``handled`` (the
+    dispatcher routes every command, so there is no
+    skip-to-model path) and does not print them again --
+    ``result.messages`` are printed by the dispatcher.
 
     The dispatcher is intentionally tiny -- all logic lives
     in the per-command handlers above. The only thing the

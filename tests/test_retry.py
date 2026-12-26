@@ -979,3 +979,85 @@ def test_compute_retry_wait_huge_attempt_clamps_instead_of_overflowing():
     # (0.75x-1.0x of the clamp); neither overflows float space.
     for w in (wait_1023, wait_2000):
         assert 22.5 <= w <= 30.0
+
+
+# -- the retryable declaration (spec 091) --------------------------------
+
+class TestRetryableDeclaration:
+    """The class-level declaration wins over the status rule; None
+    derives from it. One home for the classification: the class."""
+
+    def test_declared_false_wins_over_transient_shape(self):
+        from llmkit.errors import LLMKitProviderError
+        from llmkit.retry import _is_retryable
+
+        class _Perm(LLMKitProviderError):
+            retryable = False
+
+        assert _is_retryable(_Perm("p", None, "x")) is False
+
+    def test_declared_true_wins_over_permanent_shape(self):
+        from llmkit.errors import LLMKitProviderError
+        from llmkit.retry import _is_retryable
+
+        class _Trans(LLMKitProviderError):
+            retryable = True
+
+        assert _is_retryable(_Trans("p", 400, "x")) is True
+
+    def test_undeclared_derives_from_status_rule(self):
+        from llmkit.errors import LLMKitProviderError
+        from llmkit.retry import _is_retryable
+
+        class _Plain(LLMKitProviderError):
+            pass
+
+        assert _is_retryable(_Plain("p", None, "x")) is True
+        assert _is_retryable(_Plain("p", 400, "x")) is False
+        assert _is_retryable(_Plain("p", 500, "x")) is True
+
+    def test_shipped_declarations(self):
+        from llmkit.errors import (
+            LLMKitAuthError,
+            LLMKitMalformedResponseError,
+            LLMKitQuotaError,
+            LLMKitRateLimitError,
+        )
+
+        assert LLMKitAuthError.retryable is False
+        assert LLMKitQuotaError.retryable is False
+        assert LLMKitRateLimitError.retryable is True
+        assert LLMKitMalformedResponseError.retryable is True
+
+    def test_declared_true_wins_over_a_fast_path_member_in_the_classifier(self):
+        # The classifier reads the declaration before every type arm;
+        # a rescued Auth subclass reads retryable HERE. The retry
+        # loops' fast-path arm still re-raises its members before the
+        # classifier (the documented boundary).
+        from llmkit.errors import LLMKitAuthError
+        from llmkit.retry import _is_retryable
+
+        class _RescuedAuth(LLMKitAuthError):
+            retryable = True
+
+        assert _is_retryable(_RescuedAuth("p", 401, "x")) is True
+
+
+def test_retry_wait_has_an_absolute_ceiling_under_infinite_budget():
+    # The always-finite, always-sleepable face: with a budget of
+    # ``inf`` (the unlimited default) no budget min() binds, so the
+    # absolute ceiling owns the wait -- never an inf (a sleep of it
+    # would raise a bare OverflowError mid-retry, contradicting the
+    # never-escapes contract).
+    import math
+
+    from llmkit import retry as retry_mod
+
+    wait = retry_mod._compute_retry_wait(
+        attempt=10_000, backoff=2.0, budget_remaining=math.inf)
+    assert math.isfinite(wait)
+    assert 0.0 < wait <= retry_mod._MAX_RETRY_WAIT_S
+    # A finite budget still binds below the ceiling (the budget cap
+    # stays the caller-shaping face).
+    capped = retry_mod._compute_retry_wait(10_000, 2.0, 10.0)
+    assert math.isfinite(capped) and capped <= 10.0

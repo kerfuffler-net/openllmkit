@@ -11,11 +11,11 @@ from __future__ import annotations
 _USAGE_COL_WIDTH = 18
 _NAME_COL_WIDTH = 20
 
-# HELP_TEXT is generated from HANDLERS so the command list can never
-# drift (a free-form duplicate string could not be kept in sync, and
-# the test suite could not catch a missing entry). The usage/description
-# strings live in one table here; the command SET and the aliases are
-# derived from HANDLERS. /quit is written out of the loop because its
+# HELP_TEXT is built from the curated _HELP_ROWS table below (a
+# dedicated test pins HANDLERS coverage; a missing table entry does
+# not fail here). The usage/description strings live in one table;
+# the /quit line is a hand-written literal -- keep its alignment in
+# sync with the column widths by hand. /quit is written out of the loop because its
 # visible line shows the alias set ("/quit, /exit, /q") rather than a
 # single name.
 _HELP_ROWS: dict[str, tuple[str, str]] = {

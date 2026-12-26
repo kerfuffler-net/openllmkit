@@ -21,6 +21,13 @@ SCAN = [("src", ("*.py", "*.json")), ("specs", ("*.md",)), ("docs", ("*.md",)), 
 SKIP = {"samples.json", "test_no_internal_names.py"}
 # the one intentional hit: the generic home-path leak detector in the corpus builder
 ALLOWED = {("tools/calibration/corpus_builder.py", "/home/")}
+# release_check.py is the tripwire's executable form: it must carry the ban
+# list itself, and it must stay scanned so future leaks in it still fail loud.
+ALLOWED |= {("tools/release_check.py", tok) for tok in (
+    "baby[_ -]?brutus", "pinch", "code[-_]review[-_]multi", "kerfuffler",
+    "llm_diagram", "jaxport", "bruzos", "meowcaller", "brubot",
+    "david", "brutus", "/home/",
+)}
 
 
 def _hits():

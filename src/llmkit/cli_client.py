@@ -1,4 +1,6 @@
-"""CLI client construction shared by every subcommand: provider/model resolution (flag, then env), the provider_configs table, the tracked client builder with its atexit cleanup stack, and the capability-check ritual. A leaf module: nothing in the CLI layer above it is imported here.
+"""CLI client construction shared by every subcommand: provider/model resolution (flag, then env), the provider_configs table, the tracked client builder with its atexit cleanup stack, and the capability-check ritual. Imports ``cli_parser`` (PROVIDER_FLAGS), ``cli_options``
+(ProviderOptions), and ``cli_helpers.capability`` from the CLI layer;
+the CLI command modules import this one.
 """
 
 from __future__ import annotations
@@ -24,14 +26,8 @@ from llmkit.cli_options import ProviderOptions
 from llmkit.cli_parser import PROVIDER_FLAGS
 
 
-# Hardcoded fallback defaults extracted to module-level constants so
-# they're easy to find and change.
-DEFAULT_EMBED_MODEL = "mock/compass"
-
-
-DEFAULT_CHAT_MODEL = "mock/helmsman"
-
-
+# The CLI's conscious provider default (the build's note + the info
+# face's listing read it; never injected into model defaults).
 DEFAULT_PROVIDER = "mock"
 
 
@@ -110,11 +106,13 @@ def _build_client(opts: ProviderOptions) -> LLMClient:
     # and default_provider is unused.
     return LLMClient(
         default_provider=_provider or DEFAULT_PROVIDER,
-        # The resolved values ARE the client's defaults (the
-        # constructor's env fallback covers the falsy face); the
-        # mock constants below only cover the no-value face.
-        default_model=_chat_model or DEFAULT_CHAT_MODEL,
-        default_embed_model=_embed_model or DEFAULT_EMBED_MODEL,
+        # The resolved values ARE the client's defaults; the falsy
+        # face rides the constructor's env fallback + the typed
+        # no-model law (never a silent mock-model injection: a real
+        # provider must not answer model-less calls from a mock
+        # model string).
+        default_model=_chat_model,
+        default_embed_model=_embed_model,
         provider_configs=provider_configs,
     )
 

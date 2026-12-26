@@ -13,8 +13,9 @@ to access Gemini-specific features: system instructions, safety
 settings, multimodal parts, grounding, and native tool calling.
 
 The pure helpers live beside this module: ``convert`` (request side),
-``parse`` (response, usage and SSE side) and ``models`` (model-list entry
-translation); this module keeps the ``GeminiProvider`` transport + public API.
+``parse`` (response, usage and SSE side), ``models`` (model-list entry
+translation) and ``media`` (the audio codec and media payload faces);
+this module keeps the ``GeminiProvider`` transport + public API.
 """
 
 from __future__ import annotations
@@ -27,7 +28,6 @@ import threading
 from typing import Any, AsyncGenerator, Callable, Generator
 
 import httpx
-import ipaddress
 import logging
 import urllib.parse
 
@@ -38,12 +38,19 @@ from llmkit.errors import (
     LLMKitRequestError,
 )
 from llmkit.stream_lifecycle import StreamLifecycle
-from llmkit.messages import Message
+from llmkit.messages import AudioBlock, ImageBlock, Message, Role, TextBlock
 from llmkit.model_info import ModelInfo
 from llmkit.provider import LLMProvider, _apply_include_reasoning
 from llmkit.capabilities import ProviderCapabilities
-from llmkit.security import _refuse_cleartext
-from llmkit.types import ChatResponse, ResponseSchema, StreamChunk, ToolChoice
+from llmkit.security import is_loopback_hostname, normalized_hostname
+from llmkit.types import (
+    ChatResponse,
+    ResponseSchema,
+    StreamChunk,
+    SynthesisResult,
+    ToolChoice,
+    TranscriptionResult,
+)
 
 
 def _quote(model: str) -> str:
@@ -53,6 +60,21 @@ def _quote(model: str) -> str:
     can never reshape the request path to another endpoint.
     """
     return urllib.parse.quote(model, safe="")
+
+
+_GENERATION_ENDPOINT = ":generateContent"
+
+from llmkit.providers.gemini.media import (
+    _audio_container_mime,
+    _build_image_payload,
+    _build_media_payload,
+    _build_music_payload,
+    _build_media_payload_for_audio_input,
+    _extract_media_part,
+    _synthesis_result,
+    _transcription_result,
+)
+
 from llmkit.stream_pump import iter_sse_lines, aiter_sse_lines
 from llmkit.stream_template import _preflight, astream_template, stream_template, StreamHooks, build_stream_timeout, stream_http_error
 from llmkit.constants import GEMINI_API_KEY
@@ -70,6 +92,8 @@ from llmkit.providers.gemini.parse import (
 
 #: Bound for the per-instance single-model fetch cache (oldest-first eviction).
 _FETCH_INFO_CACHE_MAX_ENTRIES = 256
+
+from llmkit.providers.concurrency import _idle_singleflight_sweep
 
 #: Default API root (env var GEMINI_BASE_URL overrides; the class Config
 #: documents it).
@@ -201,10 +225,21 @@ def _parse_embed_content(provider_key: str, data: Any) -> list[list[float]]:
     call (``post``/``apost``); the response shaping -- the
     null-embedding guard and the non-numeric wrap -- lives here once.
     """
+    # Malformed-envelope gate below the transport's own object gate
+    # (defense-in-depth for doubles/hand-built bodies): a non-object
+    # body refuses with the batch face's message -- the guard below
+    # would name the same defect as a missing 'values' row.
+    if not isinstance(data, dict):
+        raise LLMKitProviderError(
+            provider_key,
+            None,
+            f"embed response body is a {type(data).__name__}, "
+            "not an object (malformed envelope)",
+        )
     # ``"embedding": null`` is a malformed response shape,
     # not a code path -- guard before .get so it raises the typed
     # LLMKitProviderError below, not AttributeError on None.get("values").
-    embedding = data.get("embedding") if isinstance(data, dict) else None
+    embedding = data.get("embedding")
     vals = (
         embedding.get("values") if isinstance(embedding, dict) else None
     )
@@ -287,11 +322,9 @@ class GeminiProvider(LLMProvider):
         allow_custom_base_url: bool = False,
         **_unused: Any,
     ) -> None:
-        if _unused:
-            raise TypeError(
-                f"GeminiProvider got unexpected keyword argument(s): "
-                f"{', '.join(sorted(_unused))}"
-            )
+        # Reject unknown kwargs so typos fail at construction
+        # rather than at first call. See LLMProvider._reject_unknown_kwargs.
+        self._reject_unknown_kwargs(_unused)
         super().__init__(
             timeout=timeout,
             stream_timeout=stream_timeout,
@@ -310,30 +343,16 @@ class GeminiProvider(LLMProvider):
             or os.getenv("GEMINI_BASE_URL")
             or _DEFAULT_BASE_URL
         ).rstrip("/")
-        _refuse_cleartext(
-            self.base_url, self.api_key,
-            allow_insecure_http=allow_insecure_http,
-        )
         self.allow_insecure_http = allow_insecure_http
         # The base-url transport law: the API key must only ride to
         # the official endpoint family or a loopback host. A custom
         # host is refused unless confessed
         # (allow_custom_base_url=True); the confession logs loud.
-        host = (
-            urllib.parse.urlparse(self.base_url).hostname or ""
-        ).lower().rstrip(".")
-        # Loopback admission is BY PARSED IP (the same law as the
-        # transport guard): any loopback-spelled host passes, string
-        # spelling never narrows it.
-        try:
-            addr = ipaddress.ip_address(host)
-        except ValueError:
-            addr = None
+        host = normalized_hostname(self.base_url)
         allowed = (
             host == "googleapis.com"
             or host.endswith(".googleapis.com")
-            or host == "localhost"
-            or (addr is not None and addr.is_loopback)
+            or is_loopback_hostname(host)
         )
         if not allowed:
             if not allow_custom_base_url:
@@ -696,6 +715,420 @@ class GeminiProvider(LLMProvider):
         )
         return result
 
+    # -- media doors: generate_image / generate_audio / speak / transcribe -
+    # (spec 117: the typed media faces ride the completion envelope's
+    # shapes; the direct transport call mirrors the embed doors --
+    # status gate + http_error + parse_json at the call site.)
+
+    def _generation_call_kwargs(self, model: str) -> tuple[str, dict[str, str]]:
+        """URL + headers for the media-generation completion call
+        (the image and music doors share the generateContent seam)."""
+        return (
+            f"{self.base_url}/{self._api_version}/models/{_quote(model)}{_GENERATION_ENDPOINT}",
+            self._headers(),
+        )
+
+    def generate_image(
+        self, model: str, text: str, *,
+        input: bytes | None = None,
+        input_mime: str | None = None,
+        options: dict[str, Any] | None = None,
+    ) -> ChatResponse:
+        """Generate media on a ``generateContent`` completion; the
+        generated bytes return on ``ChatResponse.media`` beside any
+        prose the model wrote (spec 117).
+
+        The wire rides the completion machinery's template
+        (``_do_complete``) with an IMAGE-modality wrapper.
+        ``options`` rides through the chat payload's own option
+        validation. ``input`` present means the edit face: one
+        inlineData part (the resolved bytes, their sniffed media
+        type) rides beside the text part -- the engine is the
+        resolver, the wire never re-sniffs.
+        """
+        if not isinstance(text, str) or not text:
+            raise LLMKitRequestError(
+                f"gemini generate_image: text must be a non-empty "
+                f"string, got {type(text).__name__}"
+            )
+        if options is not None and not isinstance(options, dict):
+            raise LLMKitRequestError(
+                f"gemini generate_image: options must be a dict or "
+                f"None, got {type(options).__name__}"
+            )
+        if input is not None:
+            if not input:
+                raise LLMKitRequestError(
+                    "gemini generate_image: input must be non-empty "
+                    "image bytes")
+            if not input_mime:
+                raise LLMKitRequestError(
+                    "gemini generate_image: input_mime is required with "
+                    "input (the engine hands the resolved pair)")
+        messages = (
+            [Message(Role.USER, [TextBlock(text),
+                                 ImageBlock(data=input,
+                                            media_type=input_mime or "")])]
+            if input is not None else [Message(Role.USER, text)]
+        )
+        url, headers = self._generation_call_kwargs(model)
+        resp = self._do_complete(
+            model, messages,
+            url=url,
+            headers=headers,
+            build_payload=_build_image_payload,
+            parse_response=_parse_response,
+            options=options,
+        )
+        if len(resp.media) != 1:
+            raise LLMKitProviderError(
+                self.provider_key, None,
+                f"expected exactly one generated image, got "
+                f"{len(resp.media)} (the typed image door claims one "
+                "image face per response)",
+            )
+        return resp
+
+    async def agenerate_image(
+        self, model: str, text: str, *,
+        input: bytes | None = None,
+        input_mime: str | None = None,
+        options: dict[str, Any] | None = None,
+    ) -> ChatResponse:
+        """Async twin of :meth:`generate_image` (the async template
+        owns the transport). The ``input``/``input_mime`` pair is
+        the edit face (the sync twin's law)."""
+        if not isinstance(text, str) or not text:
+            raise LLMKitRequestError(
+                f"gemini agenerate_image: text must be a non-empty "
+                f"string, got {type(text).__name__}"
+            )
+        if options is not None and not isinstance(options, dict):
+            raise LLMKitRequestError(
+                f"gemini agenerate_image: options must be a dict or "
+                f"None, got {type(options).__name__}"
+            )
+        if input is not None:
+            if not input:
+                raise LLMKitRequestError(
+                    "gemini agenerate_image: input must be non-empty "
+                    "image bytes")
+            if not input_mime:
+                raise LLMKitRequestError(
+                    "gemini agenerate_image: input_mime is required with "
+                    "input (the engine hands the resolved pair)")
+        messages = (
+            [Message(Role.USER, [TextBlock(text),
+                                 ImageBlock(data=input,
+                                            media_type=input_mime or "")])]
+            if input is not None else [Message(Role.USER, text)]
+        )
+        url, headers = self._generation_call_kwargs(model)
+        resp = await self._do_acomplete(
+            model, messages,
+            url=url,
+            headers=headers,
+            build_payload=_build_image_payload,
+            parse_response=_parse_response,
+            options=options,
+        )
+        if len(resp.media) != 1:
+            raise LLMKitProviderError(
+                self.provider_key, None,
+                f"expected exactly one generated image, got "
+                f"{len(resp.media)} (the typed image door claims one "
+                "image face per response)",
+            )
+        return resp
+
+    def generate_audio(
+        self, model: str, text: str, *,
+        options: dict[str, Any] | None = None,
+    ) -> ChatResponse:
+        """Generate music on a ``generateContent`` completion; the
+        generated audio returns on ``ChatResponse.media`` (spec 117).
+
+        The music door rides the completion machinery's template
+        (``_do_complete``) with an AUDIO-modality wrapper; the
+        exactly-one law holds (the typed music door claims one audio
+        face per response). ``options`` rides the chat payload's own
+        option validation.
+        """
+        if not isinstance(text, str) or not text:
+            raise LLMKitRequestError(
+                f"gemini generate_audio: text must be a non-empty "
+                f"string, got {type(text).__name__}"
+            )
+        if options is not None and not isinstance(options, dict):
+            raise LLMKitRequestError(
+                f"gemini generate_audio: options must be a dict or "
+                f"None, got {type(options).__name__}"
+            )
+        url, headers = self._generation_call_kwargs(model)
+        resp = self._do_complete(
+            model, [Message(Role.USER, text)],
+            url=url,
+            headers=headers,
+            build_payload=_build_music_payload,
+            parse_response=_parse_response,
+            options=options,
+        )
+        if len(resp.media) != 1:
+            raise LLMKitProviderError(
+                self.provider_key, None,
+                f"expected exactly one generated audio, got "
+                f"{len(resp.media)} (the typed music door claims one "
+                "audio face per response)",
+            )
+        return resp
+
+    async def agenerate_audio(
+        self, model: str, text: str, *,
+        options: dict[str, Any] | None = None,
+    ) -> ChatResponse:
+        """Async twin of :meth:`generate_audio` (the async template
+        owns the transport)."""
+        if not isinstance(text, str) or not text:
+            raise LLMKitRequestError(
+                f"gemini agenerate_audio: text must be a non-empty "
+                f"string, got {type(text).__name__}"
+            )
+        if options is not None and not isinstance(options, dict):
+            raise LLMKitRequestError(
+                f"gemini agenerate_audio: options must be a dict or "
+                f"None, got {type(options).__name__}"
+            )
+        url, headers = self._generation_call_kwargs(model)
+        resp = await self._do_acomplete(
+            model, [Message(Role.USER, text)],
+            url=url,
+            headers=headers,
+            build_payload=_build_music_payload,
+            parse_response=_parse_response,
+            options=options,
+        )
+        if len(resp.media) != 1:
+            raise LLMKitProviderError(
+                self.provider_key, None,
+                f"expected exactly one generated audio, got "
+                f"{len(resp.media)} (the typed music door claims one "
+                "audio face per response)",
+            )
+        return resp
+
+    def speak(
+        self, model: str, text: str, *,
+        options: dict[str, Any] | None = None,
+    ) -> SynthesisResult:
+        """Synthesize speech on a TTS model (spec 117).
+
+        The wire rides one audio face (``responseModalities: AUDIO``
+        plus the voice's seat inside ``speechConfig``); the response's
+        single media part (raw PCM at the mime's rate) returns as the
+        canonical :class:`~llmkit.types.SynthesisResult` (rate,
+        duration). ``options`` accepts ``voice``; the
+        local engine's pause/volume knobs have no wire face -- the
+        unknown-option refusal names them.
+        """
+        if not isinstance(text, str) or not text:
+            raise LLMKitRequestError(
+                f"gemini speak: text must be a non-empty string, got "
+                f"{type(text).__name__}"
+            )
+        if options is not None and not isinstance(options, dict):
+            raise LLMKitRequestError(
+                f"gemini speak: options must be a dict or None, "
+                f"got {type(options).__name__}"
+            )
+        unknown = set(options or {}) - {"voice"}
+        if unknown:
+            raise LLMKitRequestError(
+                f"gemini speak: unsupported option(s) {sorted(unknown)}; "
+                "supported: voice"
+            )
+        voice_name = (options or {}).get("voice")
+        if voice_name is not None and (
+            not isinstance(voice_name, str) or not voice_name
+        ):
+            raise LLMKitRequestError(
+                f"gemini speak: voice must be a non-empty string, "
+                f"got {voice_name!r}"
+            )
+        url, headers, payload = self._speech_call_kwargs(model, text, voice_name)
+        resp = self._transport.post(url, json=payload, headers=headers)
+        if resp.status_code >= 400:
+            raise self.http_error(resp, context={"model": model})
+        data = self._transport.parse_json(resp)
+        mt, raw = _extract_media_part(self.provider_key, data)
+        return _synthesis_result(self.provider_key, model, mt, raw)
+
+    async def aspeak(
+        self, model: str, text: str, *,
+        options: dict[str, Any] | None = None,
+    ) -> SynthesisResult:
+        """Async twin of :meth:`speak` (the async transport owns the call)."""
+        if not isinstance(text, str) or not text:
+            raise LLMKitRequestError(
+                f"gemini aspeak: text must be a non-empty string, got "
+                f"{type(text).__name__}"
+            )
+        if options is not None and not isinstance(options, dict):
+            raise LLMKitRequestError(
+                f"gemini aspeak: options must be a dict or None, "
+                f"got {type(options).__name__}"
+            )
+        unknown = set(options or {}) - {"voice"}
+        if unknown:
+            raise LLMKitRequestError(
+                f"gemini aspeak: unsupported option(s) "
+                f"{sorted(unknown)}; supported: voice"
+            )
+        voice_name = (options or {}).get("voice")
+        if voice_name is not None and (
+            not isinstance(voice_name, str) or not voice_name
+        ):
+            raise LLMKitRequestError(
+                f"gemini aspeak: voice must be a non-empty string, "
+                f"got {voice_name!r}"
+            )
+        url, headers, payload = self._speech_call_kwargs(model, text, voice_name)
+        resp = await self._transport.apost(url, json=payload, headers=headers)
+        if resp.status_code >= 400:
+            raise self.http_error(resp, context={"model": model})
+        data = self._transport.parse_json(resp)
+        mt, raw = _extract_media_part(self.provider_key, data)
+        return _synthesis_result(self.provider_key, model, mt, raw)
+
+    def _speech_call_kwargs(
+        self, model: str, text: str, voice_name: str | None,
+    ) -> tuple[str, dict[str, str], dict[str, Any]]:
+        """URL + headers + TTS payload (the voice face inside speechConfig)."""
+        return (
+            f"{self.base_url}/{self._api_version}/models/{_quote(model)}{_GENERATION_ENDPOINT}",
+            self._headers(),
+            _build_media_payload(model, text, voice_name=voice_name),
+        )
+
+    def transcribe(
+        self, model: str, audio: "bytes | list[bytes]", *,
+        options: dict[str, Any] | None = None,
+    ) -> "TranscriptionResult | list[TranscriptionResult]":
+        """Transcribe audio bytes with a speech-capable model (spec 117).
+
+        ``options`` accepts ``language`` (the prompt steers the wire's
+        transcription; the wire has no detection face, so the result
+        echoes the requested language). A list input rides one request
+        per item and the results keep the order.
+        """
+        if options is not None and not isinstance(options, dict):
+            raise LLMKitRequestError(
+                f"gemini transcribe: options must be a dict or None, "
+                f"got {type(options).__name__}"
+            )
+        unknown = set(options or {}) - {"language"}
+        if unknown:
+            raise LLMKitRequestError(
+                f"gemini transcribe: unsupported option(s) "
+                f"{sorted(unknown)}; supported: language"
+            )
+        language = (options or {}).get("language")
+        if language is not None and not isinstance(language, str):
+            raise LLMKitRequestError(
+                f"gemini transcribe: language must be a string or None, "
+                f"got {type(language).__name__}"
+            )
+
+        def _one(item: Any) -> TranscriptionResult:
+            if isinstance(item, (bytes, bytearray)):
+                if not item:
+                    raise LLMKitRequestError(
+                        "gemini transcribe: an audio item is empty"
+                    )
+            else:
+                raise LLMKitRequestError(
+                    f"gemini transcribe: audio items must be bytes, "
+                    f"got {type(item).__name__}"
+                )
+            url, headers, payload = self._transcribe_call_kwargs(
+                model, bytes(item), language
+            )
+            resp = self._transport.post(url, json=payload, headers=headers)
+            if resp.status_code >= 400:
+                raise self.http_error(resp, context={"model": model})
+            data = self._transport.parse_json(resp)
+            return _transcription_result(self.provider_key, model, data, language)
+
+        results = [_one(item) for item in (
+            audio if isinstance(audio, list) else [audio]
+        )]
+        return results if isinstance(audio, list) else results[0]
+
+    async def atranscribe(
+        self, model: str, audio: "bytes | list[bytes]", *,
+        options: dict[str, Any] | None = None,
+    ) -> "TranscriptionResult | list[TranscriptionResult]":
+        """Async twin of :meth:`transcribe` (one request per item,
+        awaiting the async transport)."""
+        if options is not None and not isinstance(options, dict):
+            raise LLMKitRequestError(
+                f"gemini atranscribe: options must be a dict or None, "
+                f"got {type(options).__name__}"
+            )
+        unknown = set(options or {}) - {"language"}
+        if unknown:
+            raise LLMKitRequestError(
+                f"gemini atranscribe: unsupported option(s) "
+                f"{sorted(unknown)}; supported: language"
+            )
+        language = (options or {}).get("language")
+        if language is not None and not isinstance(language, str):
+            raise LLMKitRequestError(
+                f"gemini atranscribe: language must be a string or None, "
+                f"got {type(language).__name__}"
+            )
+
+        async def _one(item: Any) -> TranscriptionResult:
+            if isinstance(item, (bytes, bytearray)):
+                if not item:
+                    raise LLMKitRequestError(
+                        "gemini atranscribe: an audio item is empty"
+                    )
+            else:
+                raise LLMKitRequestError(
+                    f"gemini atranscribe: audio items must be bytes, "
+                    f"got {type(item).__name__}"
+                )
+            url, headers, payload = self._transcribe_call_kwargs(
+                model, bytes(item), language
+            )
+            resp = await self._transport.apost(
+                url, json=payload, headers=headers
+            )
+            if resp.status_code >= 400:
+                raise self.http_error(resp, context={"model": model})
+            data = self._transport.parse_json(resp)
+            return _transcription_result(self.provider_key, model, data, language)
+
+        results = [await _one(item) for item in (
+            audio if isinstance(audio, list) else [audio]
+        )]
+        return results if isinstance(audio, list) else results[0]
+
+    def _transcribe_call_kwargs(
+        self, model: str, audio: bytes, language: str | None,
+    ) -> tuple[str, dict[str, str], dict[str, Any]]:
+        """URL + headers + STT payload (the audio rides inlineData; a
+        language prompt steers the transcription)."""
+        return (
+            f"{self.base_url}/{self._api_version}/models/{_quote(model)}{_GENERATION_ENDPOINT}",
+            self._headers(),
+            _build_media_payload_for_audio_input(
+                model,
+                [Message(Role.USER, [AudioBlock(data=audio, media_type=_audio_container_mime(audio))])],
+            language
+            ),
+        )
+
     # -- list_models ------------------------------------------------------
 
     def list_models_full(self) -> list[ModelInfo]:
@@ -766,10 +1199,21 @@ class GeminiProvider(LLMProvider):
             # A tunedModels/ entry carries the tuned namespace, which
             # the models/{id} endpoint cannot resolve -- translated to
             # None and dropped here (its capability facts stay reachable
-            # via the bundled rows at compose()).
+            # via the bundled rows at compose()). One malformed listing
+            # ENTRY degrades alone: logged and skipped -- the discovery
+            # path must not abort a whole paginated catalog on one bad
+            # row (the envelope itself stays fail-loud).
             infos = []
             for e in entries_raw:
-                _t = translate_gemini_entry(e, provider_key=self.provider_key)
+                try:
+                    _t = translate_gemini_entry(
+                        e, provider_key=self.provider_key,
+                    )
+                except LLMKitProviderError as exc:
+                    _log.warning(
+                        "gemini listing: skipped a malformed entry: %s", exc
+                    )
+                    continue
                 if _t is not None:
                     infos.append(_t)
             self._set_cached_models(infos)
@@ -804,11 +1248,15 @@ class GeminiProvider(LLMProvider):
                 hit = self._fetch_info_cache.get(model_id)
                 if hit is not None:
                     return self._private_info_copy(hit)
-            try:
-                return self._fetch_model_info_uncached(model_id)
-            finally:
-                with self._lock:
-                    self._fetch_inflight.pop(model_id, None)
+            # No pop in the holder's finally: the per-id flight
+            # lock stays registered (the metadata seam's law) --
+            # queued callers serialize behind the holder and
+            # re-check the cache; popping a HELD lock here would
+            # let a latecomer spin a second lock while a waiter
+            # still holds the first (a duplicate /models/{id}
+            # fetch).
+            _idle_singleflight_sweep(self._fetch_inflight, self._lock)
+            return self._fetch_model_info_uncached(model_id)
 
     def _fetch_model_info_uncached(self, model_id: str) -> ModelInfo | None:
         """One GET + translate + bounded cache store (see fetch_model_info)."""

@@ -1,4 +1,4 @@
-"""Mock provider data: the CallRecord call-log entry, the four built-in mock models and the default canned responses (text, usage, chat, complete body, stream chunks).
+"""Mock provider data: the CallRecord call-log entry, the six built-in mock models and the default canned responses (text, usage, chat, complete body, stream chunks).
 """
 
 from __future__ import annotations
@@ -8,7 +8,7 @@ from dataclasses import dataclass
 
 from llmkit.messages import Message
 from llmkit.model_info import ModelInfo
-from llmkit.types import ChatResponse, StreamChunk, empty_usage
+from llmkit.types import ChatResponse, MediaBlock, StreamChunk, empty_usage
 
 if TYPE_CHECKING:
     from llmkit.types import ResponseSchema
@@ -36,7 +36,8 @@ class CallRecord:
     """Which method was called: ``"complete"``, ``"complete_stream"``,
     ``"acomplete"``, ``"acomplete_stream"``, ``"embed"``,
     ``"aembed"``, ``"list_models"``, ``"list_models_full"``,
-    ``"close"``."""
+    ``"generate_image"``, ``"agenerate_image"``,
+    ``"generate_audio"``, ``"agenerate_audio"``, ``"close"``."""
 
     model: str | None = None
     messages: list[Message] | None = None
@@ -48,6 +49,11 @@ class CallRecord:
     stop: list[str] | None = None
     texts: list[str] | None = None
     """For ``embed`` / ``aembed`` only."""
+
+    inputs: tuple[tuple[bytes, str], ...] | None = None
+    """The edit face's resolved input pair — (image bytes, sniffed
+    mime) when the caller passed one; ``None`` is the generation
+    face."""
 
     response: Any = None
     """The value returned on success: a ``ChatResponse`` for
@@ -66,7 +72,9 @@ class CallRecord:
 
 
 # ---------------------------------------------------------------------------
-# Mock models — four predefined ModelInfo entries
+# Mock models — the six predefined ModelInfo entries (canvas carries the
+# edit face, sketch deliberately does not: the two-generation rows are
+# the edit gate's live refusal face)
 # ---------------------------------------------------------------------------
 
 _MOCK_MODELS: tuple[ModelInfo, ...] = (
@@ -85,7 +93,8 @@ _MOCK_MODELS: tuple[ModelInfo, ...] = (
             "thinking": False,
             "code_execution": False,
             "structured_output": True,
-            "audio": False,
+            "audio_transcribe": False,
+            "audio_speak": False,
             "pdf": False,
         },
     ),
@@ -104,7 +113,8 @@ _MOCK_MODELS: tuple[ModelInfo, ...] = (
             "thinking": True,
             "code_execution": False,
             "structured_output": False,
-            "audio": False,
+            "audio_transcribe": False,
+            "audio_speak": False,
             "pdf": False,
         },
     ),
@@ -123,7 +133,8 @@ _MOCK_MODELS: tuple[ModelInfo, ...] = (
             "thinking": False,
             "code_execution": False,
             "structured_output": False,
-            "audio": False,
+            "audio_transcribe": False,
+            "audio_speak": False,
             "pdf": False,
         },
     ),
@@ -142,8 +153,53 @@ _MOCK_MODELS: tuple[ModelInfo, ...] = (
             "thinking": False,
             "code_execution": False,
             "structured_output": False,
-            "audio": False,
+            "audio_transcribe": False,
+            "audio_speak": False,
             "pdf": False,
+        },
+    ),
+    ModelInfo(
+        id="canvas",
+        provider="mock",
+        family="mock",
+        display_name="Canvas",
+        context_window=32_000,
+        max_output_tokens=4096,
+        capabilities={
+            "completion": True,
+            "vision": False,
+            "embedding": False,
+            "tool_use": False,
+            "thinking": False,
+            "code_execution": False,
+            "structured_output": False,
+            "audio_transcribe": False,
+            "audio_speak": False,
+            "pdf": False,
+            "image_output": True,
+            "image_edit": True,
+            "audio_output": True,
+        },
+    ),
+    ModelInfo(
+        id="sketch",
+        provider="mock",
+        family="mock",
+        display_name="Sketch",
+        context_window=32_000,
+        max_output_tokens=4096,
+        capabilities={
+            "completion": True,
+            "vision": False,
+            "embedding": False,
+            "tool_use": False,
+            "thinking": False,
+            "code_execution": False,
+            "structured_output": False,
+            "audio_transcribe": False,
+            "audio_speak": False,
+            "pdf": False,
+            "image_output": True,
         },
     ),
 )
@@ -157,6 +213,19 @@ _MOCK_MODEL_IDS: tuple[str, ...] = tuple(m.id for m in _MOCK_MODELS)
 # construction appeared three times: the mock HTTP client's body
 # builder and both complete twins' callable-returned-None fallback)
 # ---------------------------------------------------------------------------
+
+
+def _default_image_media() -> "list[MediaBlock]":
+    """The default deterministic generated-media face: one small PNG
+    (an 8-byte header-shaped payload -- the bytes' identity, not their
+    length, is the contract; consumers write them out or hash them)."""
+    return [MediaBlock(media_type="image/png", data=b"\\x89PNG\\r\\nmock\\n")]
+
+
+def _default_music_media() -> "list[MediaBlock]":
+    """The default deterministic music face: one small audio/mpeg
+    block (the bytes' identity, not their length, is the contract)."""
+    return [MediaBlock(media_type="audio/mpeg", data=b"mock-music\n")]
 
 
 def _default_mock_text(model: str, prompt: str) -> str:

@@ -260,3 +260,57 @@ def test_guess_media_type_honest_fallback():
     assert guess_media_type("a.jpeg") == "image/jpeg"
     assert guess_media_type("a.bmp") == "application/octet-stream"
     assert guess_media_type("noext") == "application/octet-stream"
+
+
+def test_recipe_io_block_shape_gates_refuse_typed(monkeypatch):
+    """The load-time recipe reader gates the io BLOCK and its
+    input/output sub-blocks: a scalar io block ('io': 'clip') or a
+    scalar sub-block refuses typed at load, never a bare
+    AttributeError escaping a later call."""
+    from types import SimpleNamespace
+
+    from llmkit.model_info_parse import SCHEMA_VERSION
+    from llmkit.providers.onnx import provider as onnx_mod
+
+    def _mk(raw):
+        monkeypatch.setattr(
+            onnx_mod, "json",
+            SimpleNamespace(load=lambda f: raw), raising=False)
+        return onnx_mod.OnnxProvider.__new__(onnx_mod.OnnxProvider)
+
+    for bad_io in ("clip", {"input": "x"}, {"output": 7}):
+        raw = {
+            "schema_version": SCHEMA_VERSION,
+            "models": {"bad-io": {"task": "embedding", "io": bad_io}},
+        }
+        with pytest.raises(LLMKitConfigurationError, match="mapping"):
+            _mk(raw)._load_recipes()
+
+
+def test_unknown_transform_refuses_typed_like_the_postprocess_half():
+    """The transform dispatch face mirrors resolve_postprocess_row: an
+    absent or non-string name, or a name the registry does not know,
+    refuses typed with the known set -- never the bare KeyError a
+    dict index rides."""
+    from llmkit.providers.onnx.embed_io import (
+        TRANSFORMS,
+        resolve_transform_row,
+    )
+
+    io = {"modality": "text"}
+    with pytest.raises(
+        LLMKitConfigurationError, match="must name a registry",
+    ):
+        resolve_transform_row("", io, "m", "input")
+    with pytest.raises(
+        LLMKitConfigurationError, match="must name a registry",
+    ):
+        resolve_transform_row(None, io, "m", "input")
+    with pytest.raises(
+        LLMKitConfigurationError, match="unknown io.input.transform",
+    ):
+        resolve_transform_row("no_such_transform", io, "m", "input")
+    assert (
+        resolve_transform_row("bert_wordpiece", io, "m", "input")
+        is TRANSFORMS["bert_wordpiece"]
+    )

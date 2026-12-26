@@ -16,8 +16,9 @@ one-member provider face the detection reads).
 
 from __future__ import annotations
 
+import httpx
 import json
-from typing import Any, TYPE_CHECKING
+from typing import Any
 
 from llmkit.errors import (
     LLMKitAuthError,
@@ -28,9 +29,6 @@ from llmkit.errors import (
 )
 from llmkit.provider_billing import _classify_billing_error
 from llmkit.transport import ProviderTransport
-
-if TYPE_CHECKING:
-    import httpx
 
 # The response types live in llmkit.types; this module imports only what
 # the error-mapping methods use. The cap's one home is llmkit.errors
@@ -133,13 +131,14 @@ class ProviderErrorMapping(ProviderErrorMappingHost):
             raw = resp.content[:_RESPONSE_BODY_MAX_BYTES]
             return json.loads(raw)
         except (json.JSONDecodeError, ValueError, TypeError, AttributeError,
-                RecursionError):
+                RecursionError, httpx.ResponseNotRead):
             # TypeError: a content value the JSON reader refuses
             # (None, a double's sentinel); AttributeError: a body
             # without the .content face at all; RecursionError: a
-            # parse tree past the reader's recursion budget. A body
-            # that lies about the httpx.Response interface degrades
-            # the error path -- it never crashes error mapping.
+            # parse tree past the reader's recursion budget;
+            # ResponseNotRead: error mapping on a streamed body whose
+            # read never completed -- the parse degrades to None, the
+            # error path carries the mapped failure it exists for.
             return None
 
     def _error_code_and_message(

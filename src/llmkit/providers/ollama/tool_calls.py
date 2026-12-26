@@ -9,11 +9,14 @@ face depends on the other at load time.
 from __future__ import annotations
 
 import json
+import logging
 
 from typing import Any
 
 from llmkit.errors import LLMKitRequestError
 from llmkit.types import ToolCall
+
+_log = logging.getLogger(__name__)
 
 
 def _normalize_tool_arguments(args: Any) -> dict[str, Any]:
@@ -53,7 +56,8 @@ def _extract_tool_calls(message: dict[str, Any]) -> list[ToolCall]:
     ``tool_calls`` must be a list of tool-call dicts. A malformed
     shape (a single dict, a string, a scalar) is bad provider data
     -- degrade to an empty list rather than crashing on iteration
-    (non-streaming) or the stream.
+    (non-streaming) or the stream. The degrade is observable: one
+    debug line per skipped entry names the shape.
     """
     raw_tool_calls = message.get("tool_calls")
     if not isinstance(raw_tool_calls, list):
@@ -61,10 +65,19 @@ def _extract_tool_calls(message: dict[str, Any]) -> list[ToolCall]:
     tool_calls: list[ToolCall] = []
     for tc in raw_tool_calls:
         if not isinstance(tc, dict):
+            _log.debug(
+                "skipped ollama tool call: entry is %s, not an object",
+                type(tc).__name__,
+            )
             continue
         func = tc.get("function")
         if not isinstance(func, dict):
-            # Same degrade law as the non-dict tc above: skip.
+            # Same degrade law as the non-dict tc above: skip, with
+            # the shape named at debug so the degrade is observable.
+            _log.debug(
+                "skipped ollama tool call: 'function' is %s, not an "
+                "object", type(func).__name__,
+            )
             continue
         args = _normalize_tool_arguments(func.get("arguments"))
         _tc_name = func.get("name")
@@ -73,14 +86,17 @@ def _extract_tool_calls(message: dict[str, Any]) -> list[ToolCall]:
             # any malformed tool-call entry above. An absent ``id`` is
             # the wire's normal shape (the designed "" default); only
             # the name carries the degrade.
+            _log.debug(
+                "skipped ollama tool call: 'function' carries no name")
             continue
         try:
             tool_calls.append(
                 ToolCall(id=tc.get("id") or "", name=_tc_name, arguments=args))
-        except LLMKitRequestError:
+        except LLMKitRequestError as e:
             # The typed tool-call gate refused the entry (a wire
             # shape the builder's own guards let through): degrade
             # like every malformed tool-call entry above -- skip,
             # never crash the iteration.
+            _log.debug("skipped ollama tool call: %s", e)
             continue
     return tool_calls

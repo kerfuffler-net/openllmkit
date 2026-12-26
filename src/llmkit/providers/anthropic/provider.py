@@ -44,7 +44,6 @@ from llmkit.errors import (
 from llmkit.messages import Message, Role
 from llmkit.provider import LLMProvider, _apply_include_reasoning
 from llmkit.capabilities import ProviderCapabilities
-from llmkit.security import _refuse_cleartext
 from llmkit.types import ChatResponse, StreamChunk
 from llmkit.stream_pump import iter_sse_lines, aiter_sse_lines
 from llmkit.stream_template import _preflight, astream_template, stream_template, StreamHooks, build_stream_timeout, stream_http_error
@@ -183,12 +182,8 @@ class AnthropicProvider(AnthropicModelsApi, LLMProvider):
         **_unused: Any,
     ) -> None:
         # Reject unknown kwargs so typos fail at construction
-        # rather than at first call. See LLMProvider docstring.
-        if _unused:
-            raise TypeError(
-                f"AnthropicProvider got unexpected keyword argument(s): "
-                f"{', '.join(sorted(_unused))}"
-            )
+        # rather than at first call. See LLMProvider._reject_unknown_kwargs.
+        self._reject_unknown_kwargs(_unused)
         super().__init__(
             timeout=timeout,
             stream_timeout=stream_timeout,
@@ -210,10 +205,6 @@ class AnthropicProvider(AnthropicModelsApi, LLMProvider):
         ).rstrip("/")
         self.api_key = resolved_key
         self.base_url = resolved_base
-        _refuse_cleartext(
-            self.base_url, self.api_key,
-            allow_insecure_http=allow_insecure_http,
-        )
         self.allow_insecure_http = allow_insecure_http
 
         # Per-model capability cache, built lazily. Maps model_id ->

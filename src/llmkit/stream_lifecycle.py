@@ -1,9 +1,9 @@
 """Shared streaming lifecycle state.
 
-The five providers' sync and async streaming methods
-(Anthropic, OpenAI, vLLM, Ollama, Gemini) share one :class:`StreamLifecycle`
-state machine so the sync and async paths cannot
-drift:
+The shared-template providers' sync and async streaming methods
+(Anthropic, OpenAI, vLLM, openai-responses, Ollama, Gemini) share one
+:class:`StreamLifecycle` state machine so the sync and async paths
+cannot drift:
 
 - ``clean_exit`` / ``errored`` tracking
 - the ``finally`` contract: yield a ``truncated=True`` chunk when the
@@ -231,7 +231,7 @@ class StreamLifecycle:
 
         # Every call riding the truncated marker was flushed under an
         # abnormal end -- its parse tree may be incomplete. The marker
-        # rides each ToolCall (one home, all four providers) so an
+        # rides each ToolCall (one home for every streaming call) so an
         # executor can see the truncation instead of trusting a
         # half-formed call.
         # The marker rides copies of the caller's calls: the

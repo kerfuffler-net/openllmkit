@@ -73,6 +73,13 @@ class OpenAIResponsesProvider(OpenAIProvider):
     # the text.)
 
     def complete(self, request: "CompletionRequest") -> ResponsesResult:
+        """Run a Responses-wire completion for ``request``.
+
+        The payload rides the Responses envelope (``/v1/responses``);
+        the result lands as ``ResponsesResult`` (a ``ChatResponse``
+        subclass). ``_apply_include_reasoning`` strips
+        ``ChatResponse.reasoning`` on an explicit False.
+        """
         model = request.model
         messages = request.messages
         resp = self._do_complete(

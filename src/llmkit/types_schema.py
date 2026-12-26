@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from llmkit.errors import LLMKitRequestError, LLMKitRequestTooLargeError
-from llmkit.messages import _non_string_keys
+from llmkit.wire_validation import _non_string_keys
 
 
 @dataclass
@@ -134,9 +134,10 @@ def _serialize_schema_for_cap(
             f"float, bool, None, list, dict)."
         ) from e
     except RecursionError as e:
-        # An extremely deep (non-cyclic) schema blows the interpreter's
-        # recursion limit inside json.dumps -- a distinct face (the
-        # stack conveys the depth, not a value it refused).
+        # Defence-in-depth: the string-key walk above refuses a
+        # deeper-than-cap body typed, so this arm fires only if the
+        # walk is ever removed or its cap raised past the
+        # interpreter's limit.
         raise LLMKitRequestError(
             f"format_schema nests too deeply to serialize: {e}. "
             f"Reduce the schema's nesting depth."
@@ -150,10 +151,10 @@ def _copy_schema_body(schema_body: dict[str, Any]) -> dict[str, Any]:
     injections (OpenAI strict mode auto-adds
     ``additionalProperties: false`` on every object) never leak into
     the caller's dict or ResponseSchema. Copying AFTER the typed
-    validation faces keeps hostile bodies cheap to refuse; a body
-    that validates but still blows the interpreter's recursion
-    budget under the copy reads the same typed door, never a raw
-    escape. ``copy.deepcopy`` is the slow door (a serialized
+    validation faces keeps hostile bodies cheap to refuse; the copy's
+    recursion arm is defence-in-depth (the string-key walk refuses a
+    deeper-than-cap body before the copy), keeping the same typed
+    door, never a raw escape. ``copy.deepcopy`` is the slow door (a serialized
     round-trip would copy at C speed); a validated body is small and
     the wire pays far more than this copy.
     """

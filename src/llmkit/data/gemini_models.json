@@ -3,8 +3,8 @@
  "provider": "gemini",
  "_meta": {
   "source": "https://ai.google.dev/gemini-api/docs/pricing + per-model model cards (fetched 2026-09-19, refetched 2026-10-04: pricing + models overview + 3.8/3.7-flash cards, refetched 2026-10-06: full family add -- 36 more models from docs nav; receipts research/fetched-2026-10-06/gemini-cards/); refetched 2026-12-04: models feed (67 ids) + aistudio pricing page - 6 non-completion family rows added (aqa, 4-live, 4-live-translate, genie-4, decision-1, embedding-2-preview), receipts research/fetched-2026-12-04/",
-  "refresh": "manual (2026-09-19 web research sweep; re-swept 2026-10-04 overnight -- research/2026-10-03-model-data-verification.md sec 8.2; 2026-10-06 family expansion 15 -> 51 -- unit/mixed-priced entries carry pricing null per pricing_promise (unit rates in each _note); the 15 non-completion entries (media/live/TTS/transcribe) carry completion:false per M30); 2026-10-23 prune+add (48 -> 47 rows: dropped 5 gone ids -- gemini-2.0-flash, gemini-2.0-flash-lite (both shut down per the models overview), gemini-3-pro-preview, veo-3.1-generate-preview, veo-3.1-lite-generate-preview (all absent from the live models API); added 4 -- gemini-4-argon, gemini-3.1-pro-preview-customtools, gemini-3.5-transcribe-live, gemini-omni-1.1-flash, receipts research/fetched-2026-10-23/gemini-cards/); 2026-11-06 pricing-page pass: priced gemini-3.5-transcribe, -transcribe-live, -live-translate-preview; 2026-11-20 bundle pass: priced gemini-4-carbon $2/$10 + hydrogen $1.50/$7.50 + neon $3/$15 (parsed page + card receipts research/fetched-2026-11-20/gemini-cards/), added antigravity-preview-latest + gemini-omni-flash-preview (agent/omni conventions, null), feed-sourced gemini-pro-latest repriced (out 10.0 -> 12.0), 2.5 trio re-probed 404-on-serve, nano-banana-2.1 mixed face holds; 2026-11-27 bundle pass: gemini-2.5-flash + gemini-2.5-pro re-added as deprecated rows at their historical tiers mid / flagship (serve-probe 200 where 11-20 saw 404; feed-priced 0.30/2.50 and 1.25/10.00; capability flags restored from the card-verified 2026-10-06 rows; no reasoning profiles -- never probed; all requests auto-route to 3.5-flash-lite / 3.8-flash billed at those rates from 2026-12-01 -- per the pricing page), gemini-4-carbon gains the 2026-12-01 rate step mirroring argon (4.00/20.00/0.20), feed-sourced gemini-pro-latest cache 0.10 -> 0.20, deep-research-pro-preview-12-2025 flagged deprecated (serve 200 but absent from the v1beta models list); verified against the live 65-id models API + the feed + the pricing page (receipts research/fetched-2026-11-27/); 2026-12-01 bundle pass: argon + carbon intro steps folded to base $4/$20/$0.20 as of their effective date (the feed re-read agrees), the legacy deprecated class dropped -- 6 model rows (gemini-2.5-flash, gemini-2.5-pro, gemini-2.5-flash-lite, gemini-2.5-flash-image, gemini-embedding-001, deep-research-pro-preview-12-2025) + the 3 dead-line family prefixes (gemini-2.5-flash-thinking, gemini-2.5-flash-lite, gemini-2.5-flash-image), the live-row 2.5 families (native-audio, tts, computer-use) stay; the five still-serving rows showed 200 serve faces on the drop day, deep-research-pro absent from the v1beta list; dropped ids resolve via the live-fetch rung where they still serve; 59 -> 53 rows, verified against the live models API + the feed + the moved pricing page (ai.google.dev/gemini-api/docs/pricing 301s to aistudio.google.com/docs/pricing -- redirect + served-page receipts in research/fetched-2026-12-01/; the served page's paid-tier Argon/Carbon rows confirm the fold); 2026-12-11 rung realignment: argon on-rung high -> medium with exact true per the morning live probe (receipts research/fetched-2026-12-11/argon-rung-probe-receipt.md; opus-4-5 off face verified no-change) ; 2026-12-18 bundle pass: gemini-3-pro-image + nano-banana-pro-preview priced 2.00/12.00 per the page's Standard tier for the gemini-3-pro-image face (the 11-06 deliberate null marker resolved as the page prices the family now; pricing-raw.html receipt research/fetched-2026-12-18/)",
-  "verified_at": "2026-12-18",
+  "refresh": "manual (2026-09-19 web research sweep; re-swept 2026-10-04 overnight -- research/2026-10-03-model-data-verification.md sec 8.2; 2026-10-06 family expansion 15 -> 51 -- unit/mixed-priced entries carry pricing null per pricing_promise (unit rates in each _note); the 15 non-completion entries (media/live/TTS/transcribe) carry completion:false per M30); 2026-10-23 prune+add (48 -> 47 rows: dropped 5 gone ids -- gemini-2.0-flash, gemini-2.0-flash-lite (both shut down per the models overview), gemini-3-pro-preview, veo-3.1-generate-preview, veo-3.1-lite-generate-preview (all absent from the live models API); added 4 -- gemini-4-argon, gemini-3.1-pro-preview-customtools, gemini-3.5-transcribe-live, gemini-omni-1.1-flash, receipts research/fetched-2026-10-23/gemini-cards/); 2026-11-06 pricing-page pass: priced gemini-3.5-transcribe, -transcribe-live, -live-translate-preview; 2026-11-20 bundle pass: priced gemini-4-carbon $2/$10 + hydrogen $1.50/$7.50 + neon $3/$15 (parsed page + card receipts research/fetched-2026-11-20/gemini-cards/), added antigravity-preview-latest + gemini-omni-flash-preview (agent/omni conventions, null), feed-sourced gemini-pro-latest repriced (out 10.0 -> 12.0), 2.5 trio re-probed 404-on-serve, nano-banana-2.1 mixed face holds; 2026-11-27 bundle pass: gemini-2.5-flash + gemini-2.5-pro re-added as deprecated rows at their historical tiers mid / flagship (serve-probe 200 where 11-20 saw 404; feed-priced 0.30/2.50 and 1.25/10.00; capability flags restored from the card-verified 2026-10-06 rows; no reasoning profiles -- never probed; all requests auto-route to 3.5-flash-lite / 3.8-flash billed at those rates from 2026-12-01 -- per the pricing page), gemini-4-carbon gains the 2026-12-01 rate step mirroring argon (4.00/20.00/0.20), feed-sourced gemini-pro-latest cache 0.10 -> 0.20, deep-research-pro-preview-12-2025 flagged deprecated (serve 200 but absent from the v1beta models list); verified against the live 65-id models API + the feed + the pricing page (receipts research/fetched-2026-11-27/); 2026-12-01 bundle pass: argon + carbon intro steps folded to base $4/$20/$0.20 as of their effective date (the feed re-read agrees), the legacy deprecated class dropped -- 6 model rows (gemini-2.5-flash, gemini-2.5-pro, gemini-2.5-flash-lite, gemini-2.5-flash-image, gemini-embedding-001, deep-research-pro-preview-12-2025) + the 3 dead-line family prefixes (gemini-2.5-flash-thinking, gemini-2.5-flash-lite, gemini-2.5-flash-image), the live-row 2.5 families (native-audio, tts, computer-use) stay; the five still-serving rows showed 200 serve faces on the drop day, deep-research-pro absent from the v1beta list; dropped ids resolve via the live-fetch rung where they still serve; 59 -> 53 rows, verified against the live models API + the feed + the moved pricing page (ai.google.dev/gemini-api/docs/pricing 301s to aistudio.google.com/docs/pricing -- redirect + served-page receipts in research/fetched-2026-12-01/; the served page's paid-tier Argon/Carbon rows confirm the fold); 2026-12-11 rung realignment: argon on-rung high -> medium with exact true per the morning live probe (receipts research/fetched-2026-12-11/argon-rung-probe-receipt.md; opus-4-5 off face verified no-change) ; 2026-12-18 bundle pass: gemini-3-pro-image + nano-banana-pro-preview priced 2.00/12.00 per the page's Standard tier for the gemini-3-pro-image face (the 11-06 deliberate null marker resolved as the page prices the family now; pricing-raw.html receipt research/fetched-2026-12-18/) ; 2026-12-25 bundle pass: ADDED gemini-helium (1.50/7.50/0.075 cached, ctx 1,048,576 served), gemini-live-1 (0.75/4.50/0.0375 cached, Live-API row per the 4-live convention, ctx 131,072 served), gemini-transcribe-1 (1.25/7.50, ctx 1,048,576 served) -- the 2.5-legacy serve faces re-probed: 2.5-flash/2.5-pro re-confirmed + flash-lite NOW joins the 404 no-longer-available drop class; lyria-realtime-exp re-confirmed specialist-alive (WebSocket-named 400); receipts research/fetched-2026-12-25/",
+  "verified_at": "2026-12-25",
   "pricing_promise": "Documented standard paid-tier rates in USD per 1M tokens, captured from the provider's public pricing page as of verified_at -- a snapshot, not live rates. No provider exposes pricing via API, so values can be stale. Output price includes thinking tokens. lookup()/compute_cost() return None for models without an entry. Consumers must treat these as reference rates, not billing truth."
  },
  "defaults": {
@@ -114,19 +114,23 @@
   {
    "prefix": "gemini-3-pro-image",
    "capabilities": {
-    "tool_use": true
+    "tool_use": true,
+    "image_output": true,
+    "image_edit": true
    }
   },
   {
    "prefix": "gemini-3.1-flash-image",
    "capabilities": {
-    "tool_use": true
+    "tool_use": true,
+    "image_output": true
    }
   },
   {
    "prefix": "gemini-3.1-flash-lite-image",
    "capabilities": {
-    "tool_use": true
+    "tool_use": true,
+    "image_output": true
    }
   },
   {
@@ -752,7 +756,8 @@
    "capabilities": {
     "completion": true,
     "vision": true,
-    "audio": true,
+    "audio_transcribe": true,
+    "audio_speak": true,
     "tool_use": true,
     "thinking": true
    },
@@ -765,7 +770,7 @@
   "gemini-2.5-flash-preview-tts": {
    "capabilities": {
     "completion": false,
-    "audio": true
+    "audio_speak": true
    },
    "pricing": {
     "input_per_million": 0.5,
@@ -780,7 +785,7 @@
   "gemini-2.5-pro-preview-tts": {
    "capabilities": {
     "completion": false,
-    "audio": true
+    "audio_speak": true
    },
    "pricing": {
     "input_per_million": 1.0,
@@ -818,7 +823,9 @@
    "capabilities": {
     "completion": true,
     "vision": true,
-    "thinking": true
+    "thinking": true,
+    "image_output": true,
+    "image_edit": true
    },
    "pricing": {
     "input_per_million": 2.0,
@@ -834,7 +841,8 @@
    "capabilities": {
     "completion": true,
     "vision": true,
-    "thinking": true
+    "thinking": true,
+    "image_output": true
    },
    "pricing": null,
    "display_name": "Gemini 3.1 Flash Image",
@@ -849,7 +857,7 @@
     "completion": true,
     "tool_use": true,
     "vision": true,
-    "audio": true,
+    "audio_transcribe": true,
     "structured_output": true,
     "code_execution": true
    },
@@ -868,7 +876,8 @@
    "capabilities": {
     "completion": true,
     "vision": true,
-    "thinking": true
+    "thinking": true,
+    "image_output": true
    },
    "pricing": null,
    "display_name": "Gemini 3.1 Flash Lite Image",
@@ -880,7 +889,8 @@
   "gemini-3.1-flash-live-preview": {
    "capabilities": {
     "completion": true,
-    "audio": true,
+    "audio_transcribe": true,
+    "audio_speak": true,
     "tool_use": true,
     "thinking": true
    },
@@ -893,7 +903,7 @@
   "gemini-3.1-flash-tts-preview": {
    "capabilities": {
     "completion": false,
-    "audio": true
+    "audio_speak": true
    },
    "pricing": {
     "input_per_million": 1.0,
@@ -973,7 +983,7 @@
     "completion": true,
     "tool_use": true,
     "vision": true,
-    "audio": true,
+    "audio_transcribe": true,
     "thinking": true,
     "structured_output": true,
     "code_execution": true
@@ -997,7 +1007,7 @@
     "completion": true,
     "tool_use": true,
     "vision": true,
-    "audio": true,
+    "audio_transcribe": true,
     "structured_output": true,
     "code_execution": true
    },
@@ -1016,7 +1026,8 @@
   "gemini-3.5-live-translate-preview": {
    "capabilities": {
     "completion": false,
-    "audio": true
+    "audio_transcribe": true,
+    "audio_speak": true
    },
    "pricing": {
     "input_per_million": 3.5,
@@ -1032,7 +1043,7 @@
    "capabilities": {
     "completion": false,
     "transcription": true,
-    "audio": true
+    "audio_transcribe": true
    },
    "pricing": {
     "input_per_million": 2.0,
@@ -1049,7 +1060,7 @@
    "capabilities": {
     "completion": false,
     "transcription": true,
-    "audio": true
+    "audio_transcribe": true
    },
    "pricing": {
     "input_per_million": 3.5,
@@ -1067,7 +1078,7 @@
     "completion": true,
     "tool_use": true,
     "vision": true,
-    "audio": true,
+    "audio_transcribe": true,
     "thinking": true,
     "structured_output": true,
     "code_execution": true
@@ -1090,7 +1101,7 @@
     "completion": true,
     "tool_use": true,
     "vision": true,
-    "audio": true,
+    "audio_transcribe": true,
     "thinking": true,
     "structured_output": true,
     "code_execution": true
@@ -1114,7 +1125,7 @@
     "completion": true,
     "tool_use": true,
     "vision": true,
-    "audio": true,
+    "audio_transcribe": true,
     "thinking": true,
     "structured_output": true,
     "code_execution": true
@@ -1143,7 +1154,7 @@
   "gemini-3.8-flash-lite-tts": {
    "capabilities": {
     "completion": false,
-    "audio": true
+    "audio_speak": true
    },
    "pricing": {
     "input_per_million": 0.5,
@@ -1160,7 +1171,7 @@
   "gemini-3.8-flash-tts": {
    "capabilities": {
     "completion": false,
-    "audio": true
+    "audio_speak": true
    },
    "pricing": {
     "input_per_million": 0.5,
@@ -1178,7 +1189,8 @@
    "capabilities": {
     "completion": true,
     "vision": true,
-    "audio": true,
+    "audio_transcribe": true,
+    "audio_speak": true,
     "tool_use": true,
     "thinking": true
    },
@@ -1192,7 +1204,8 @@
    "capabilities": {
     "completion": true,
     "vision": true,
-    "audio": true,
+    "audio_transcribe": true,
+    "audio_speak": true,
     "tool_use": true,
     "thinking": true
    },
@@ -1356,7 +1369,8 @@
    "capabilities": {
     "completion": true,
     "vision": true,
-    "thinking": true
+    "thinking": true,
+    "image_output": true
    },
    "pricing": null,
    "display_name": "Nano Banana 2",
@@ -1370,7 +1384,8 @@
    "capabilities": {
     "completion": true,
     "vision": true,
-    "structured_output": true
+    "structured_output": true,
+    "image_output": true
    },
    "pricing": {
     "input_per_million": 1.5,
@@ -1444,7 +1459,7 @@
    "capabilities": {
     "completion": true,
     "vision": true,
-    "audio": true,
+    "audio_transcribe": true,
     "tool_use": true,
     "thinking": true,
     "structured_output": true,
@@ -1466,7 +1481,7 @@
    "capabilities": {
     "completion": true,
     "vision": true,
-    "audio": true,
+    "audio_transcribe": true,
     "tool_use": true,
     "thinking": true,
     "structured_output": true,
@@ -1509,51 +1524,52 @@
   "lyria-3-clip-preview": {
    "capabilities": {
     "completion": false,
-    "audio": true
+    "audio_output": true
    },
    "pricing": null,
    "display_name": "Lyria 3 Clip (preview)",
    "tier": "low",
    "deprecated": false,
-   "_note": "Added 2026-10-06. Short music clips/loops up to 30s (audio output; no canonical music key). 10-06 pricing: $0.04 per 30s clip -> unit-priced, pricing null."
+   "_note": "Added 2026-10-06. Short music clips/loops up to 30s (audio_output stamped per the 2026-12-22 live-catalog probe). 10-06 pricing: $0.04 per 30s clip -> unit-priced, pricing null."
   },
   "lyria-3-pro-preview": {
    "capabilities": {
     "completion": false,
-    "audio": true
+    "audio_output": true
    },
    "pricing": null,
    "display_name": "Lyria 3 Pro (preview)",
    "tier": "low",
    "deprecated": false,
-   "_note": "Added 2026-10-06. Previous-generation full-song music model (audio output; no canonical music key). 10-06 pricing: $0.08 per full song -> unit-priced, pricing null."
+   "_note": "Added 2026-10-06. Previous-generation full-song music model (audio_output stamped per the 2026-12-22 live-catalog probe). 10-06 pricing: $0.08 per full song -> unit-priced, pricing null."
   },
   "lyria-3.5": {
    "capabilities": {
     "completion": false,
-    "audio": true
+    "audio_output": true
    },
    "pricing": null,
    "display_name": "Lyria 3.5",
    "tier": "mid",
    "deprecated": false,
-   "_note": "Added 2026-10-06. Music generation (audio output; no canonical music key). 10-06 pricing: $0.08 per song (full song), per request -> unit-priced, pricing null."
+   "_note": "Added 2026-10-06. Music generation (audio_output stamped per the 2026-12-22 live-catalog probe). 10-06 pricing: $0.08 per song (full song), per request -> unit-priced, pricing null."
   },
   "lyria-realtime-exp": {
    "capabilities": {
     "completion": false,
-    "audio": true
+    "audio_speak": true
    },
    "pricing": null,
    "display_name": "Lyria RealTime (exp)",
    "tier": "low",
    "deprecated": false,
-   "_note": "Added 2026-10-06. Experimental high-fidelity real-time music generation (audio output; no canonical music key). No pricing section on the 10-06 page."
+   "_note": "Added 2026-10-06. Experimental high-fidelity real-time music generation (audio output; music rides the Live API, no generateContent face on the 2026-12-22 catalog probe -- neither gate admits it (the row keeps the legacy audio_speak flag until the 12-25 data pass rules it). No pricing section on the 10-06 page."
   },
   "nano-banana-pro-preview": {
    "capabilities": {
     "completion": false,
-    "vision": true
+    "vision": true,
+    "image_output": true
    },
    "display_name": "Nano Banana Pro Preview",
    "deprecated": false,
@@ -1578,7 +1594,8 @@
   "gemini-4-live": {
    "capabilities": {
     "completion": false,
-    "audio": true,
+    "audio_transcribe": true,
+    "audio_speak": true,
     "vision": true
    },
    "pricing": null,
@@ -1591,7 +1608,8 @@
   "gemini-4-live-translate": {
    "capabilities": {
     "completion": false,
-    "audio": true
+    "audio_transcribe": true,
+    "audio_speak": true
    },
    "pricing": null,
    "display_name": "Gemini 4 Live Translate",
@@ -1603,7 +1621,7 @@
   "genie-4": {
    "capabilities": {
     "completion": false,
-    "audio": true
+    "audio_speak": true
    },
    "pricing": null,
    "display_name": "Genie 4",
@@ -1622,6 +1640,60 @@
    "deprecated": false,
    "_note": "Added 2026-12-04. Wire method createDecision only (decisions API; batch not supported). Page pricing: in $0.10/1M; output tokens not applicable (0 output tokens by design). unit-shaped (0 output tokens) -> pricing null.",
    "verified_at": "2026-12-04"
+  },
+  "gemini-helium": {
+   "context_window": 1048576,
+   "capabilities": {
+    "completion": true,
+    "vision": true,
+    "thinking": true
+   },
+   "pricing": {
+    "input_per_million": 1.5,
+    "output_per_million": 7.5,
+    "cached_input_per_million": 0.075
+   },
+   "display_name": "Gemini Helium",
+   "tier": "mid",
+   "deprecated": false,
+   "verified_at": "2026-12-25",
+   "_note": "Added 2026-12-25 (aistudio pricing page + live models API; receipts research/fetched-2026-12-25/). $1.50/$7.50, $0.075/M cached per 1M standard tier. 1M unified context (inputTokenLimit 1,048,576), five configurable thinking levels, automatic default video processing per the page prose; tool use not yet probed -- omitted until confirmed."
+  },
+  "gemini-live-1": {
+   "context_window": 131072,
+   "capabilities": {
+    "completion": false,
+    "audio_transcribe": true,
+    "audio_speak": true,
+    "vision": true
+   },
+   "pricing": {
+    "input_per_million": 0.75,
+    "output_per_million": 4.5,
+    "cached_input_per_million": 0.0375
+   },
+   "display_name": "Gemini Live 1",
+   "tier": "flagship",
+   "deprecated": false,
+   "verified_at": "2026-12-25",
+   "_note": "Added 2026-12-25 (aistudio pricing page + live models API; receipts research/fetched-2026-12-25/). Production real-time conversational audio+video model on the Live Interactions API / bidiGenerateContent -- completion false per the 4-live convention. $0.75/$4.50, $0.0375/M cached per 1M standard tier; no per-minute mixed faces on this row's section (that park resolved for the three live-1 family rows the page now prices per 1M). inputTokenLimit 131,072."
+  },
+  "gemini-transcribe-1": {
+   "context_window": 1048576,
+   "capabilities": {
+    "completion": false,
+    "transcription": true,
+    "audio_transcribe": true
+   },
+   "pricing": {
+    "input_per_million": 1.25,
+    "output_per_million": 7.5
+   },
+   "display_name": "Gemini Transcribe 1",
+   "tier": "low",
+   "deprecated": false,
+   "verified_at": "2026-12-25",
+   "_note": "Added 2026-12-25 (aistudio pricing page + live models API; receipts research/fetched-2026-12-25/). Pre-recorded speech-to-text (the Live-API siblings stay unrowed): $1.25/$7.50 per 1M standard tier; inputTokenLimit 1,048,576 (transcribe-live-1 rides 32,768 and stays off the page's priced set)."
   },
   "gemini-embedding-2-preview": {
    "capabilities": {

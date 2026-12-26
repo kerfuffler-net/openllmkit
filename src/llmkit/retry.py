@@ -59,8 +59,14 @@ _NON_RETRYABLE = (
 # are not guaranteed thread-safe; the retry loops are user-facing
 # on any thread, so every read and seed holds one module lock.
 _jitter_lock = threading.Lock()
+# The absolute wait ceiling: with a budget of ``inf`` (the unlimited
+# default) no budget min() binds, so the exponentiated base wait
+# grows unbounded -- past float range it produces ``inf`` and any
+# sleep of it raises a bare OverflowError mid-retry. The ceiling
+# sits far above every real retry budget and keeps the computed
+# wait always finite and sleepable.
+_MAX_RETRY_WAIT_S = 21600.0
 _jitter_rng = random.Random()
-
 
 def seed_jitter(seed: int) -> None:
     """Seed the jitter source for deterministic retry waits. The
@@ -82,6 +88,17 @@ def _is_retryable(err: Exception) -> bool:
        truncated mid-JSON) is the only ``ValueError`` that retries;
        HTTP 408 (Request Timeout) retries like the provider SDKs do.
     """
+    # Provider-family declarations are authoritative inside this
+    # classifier: a declared True/False wins before every type arm
+    # (the shipped declarations carry the verdicts the arms below
+    # encode; None derives from them). The retry loops'
+    # _NON_RETRYABLE fast-path arm re-raises its members before this
+    # classifier runs -- overriding a fast-path member means
+    # subclassing LLMKitProviderError directly.
+    if isinstance(err, LLMKitProviderError):
+        declared = getattr(err, "retryable", None)
+        if declared is not None:
+            return bool(declared)
     if isinstance(err, _NON_RETRYABLE):
         return False
     if isinstance(err, JSONDecodeError):
@@ -90,8 +107,6 @@ def _is_retryable(err: Exception) -> bool:
         # be checked before the generic ValueError fallthrough.)
         return True
     if isinstance(err, LLMKitMalformedResponseError):
-        # Truncated/malformed-200 wrapped at the transport boundary:
-        # the typed, retryable form.
         return True
     if isinstance(err, LLMKitRateLimitError):
         return True
@@ -126,10 +141,13 @@ def _compute_retry_wait(
     (``_decide_retry`` returns give-up) before this runs.
     """
     backoff = max(backoff, 0.0)
-    # The power rides float space and caps at the largest finite
-    # float power of two (2**1023), so the multiply cannot overflow;
-    # the min() below still caps to the budget (a zero backoff stays
-    # zero). A raw OverflowError never escapes the retry contract.
+    # The exponent caps at the largest finite float power of two
+    # (2**1023) so the POWER never raises OverflowError; the
+    # multiply may still reach inf (float multiplication overflows
+    # silently), and the final min() -- the absolute ceiling and
+    # the budget -- is what keeps the returned wait finite and
+    # sleepable (a zero backoff stays zero). A raw OverflowError
+    # never escapes the retry contract.
     exp = min(attempt - 1, 1023)
     base_wait = min(backoff * (2.0 ** exp), budget_remaining)
     # One lock: a torn generator state under concurrent retries is
@@ -137,9 +155,10 @@ def _compute_retry_wait(
     with _jitter_lock:
         jitter = _jitter_rng.uniform(0.75, 1.25)
     wait = base_wait * jitter
-    # Final cap: jittered wait may exceed budget.
-    return float(min(wait, budget_remaining))
-
+    # Final caps: the absolute ceiling first (the always-finite,
+    # always-sleepable face under an infinite budget), then the
+    # jittered wait's own budget cap (it may exceed budget).
+    return float(min(wait, _MAX_RETRY_WAIT_S, budget_remaining))
 
 @dataclass(frozen=True)
 class _RetryDecision:

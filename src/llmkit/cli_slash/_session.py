@@ -123,9 +123,11 @@ def _cmd_image(state: ReplState, rest: str) -> SlashResult:
         # queue should not pay for the read + memory allocation before
         # rejecting. Check the cap first; only read when we will actually
         # queue it.
+        # The queue sits at the hard cap NOW: after the next turn's
+        # image it would clear. /clear-history drops the queue.
         return SlashResult.ok([
-            f"Error: too many images ({len(state.image_queue)}); "
-            f"hard cap is {MAX_IMAGES}."
+            f"Error: image queue full ({MAX_IMAGES} held); hard cap is "
+            f"{MAX_IMAGES}. Clear the queue with /clear-history."
         ])
     data, err = read_image_file(rest)
     if data is None:

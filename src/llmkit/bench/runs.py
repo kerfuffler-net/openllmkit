@@ -17,9 +17,8 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, replace
 from typing import Any, Callable, Iterator
 
-from llmkit import __version__
 from llmkit.cli_options import BenchOptions
-from llmkit.errors import LLMKitConfigurationError
+from llmkit.errors import LLMKitConfigurationError, LLMKitRequestError
 from llmkit.messages import Message, Role
 from llmkit.pricing import compute_cost
 
@@ -72,7 +71,7 @@ def _one_call(
         if not stream:
             resp = client.complete(messages, model=model, seed=seed)
             latency_s = time.perf_counter() - start
-            usage = resp.usage
+            usage = _validated_usage(resp.usage)
         else:
             for chunk in client.complete_stream(
                 messages, model=model, seed=seed,
@@ -80,7 +79,7 @@ def _one_call(
                 if first_chunk_at is None:
                     first_chunk_at = time.perf_counter()
                 if chunk.usage:
-                    usage = chunk.usage
+                    usage = _validated_usage(chunk.usage)
             latency_s = time.perf_counter() - start
             ttft_s = (
                 first_chunk_at - start if first_chunk_at is not None else None
@@ -123,8 +122,35 @@ def _one_call(
     )
 
 
+def _validated_usage(usage: Any) -> dict[str, Any] | None:
+    """The store gate for the provider's usage row: a mapping
+    passes, ``None`` passes (no usage reported), anything else
+    refuses typed at the store -- the report readers' mapping
+    assumption holds by construction, never at report time."""
+    if usage is None:
+        return None
+    if not isinstance(usage, dict):
+        raise LLMKitRequestError(
+            f"bench: provider usage is {type(usage).__name__}, "
+            "not a mapping (provider shape drift)")
+    return usage
+
+
+def _resolve_pkg_version() -> str:
+    """The package version, resolved at report time (never at
+    import): the one bench face that stamps the JSON version row."""
+    from llmkit import __version__
+
+    return __version__
+
+
 def run_bench(opts: BenchOptions, client: Any, *, client_factory: Callable[[], Any] | None = None) -> int:
-    """Drive the bench and print the report."""
+    """Drive the bench and print the report.
+
+    ``parallel > 1`` builds one client per worker through
+    ``client_factory`` (the client is not thread-safe by contract);
+    a factory-less parallel run refuses typed before any provider
+    spend."""
     models: list[str] = opts.models
     # One bench-level pricing memo: the per-call cost faces, the
     # aggregation rates memo, and the rollups all share it -- one
@@ -184,18 +210,18 @@ def run_bench(opts: BenchOptions, client: Any, *, client_factory: Callable[[], A
             return replace(r, warmup=True)
         return replace(r, prompt_index=prompt_index)
 
-    # Warmup first: one call per (model, prompt), excluded from
-    # stats, ALL before any measured cell. Serial runs equalize
-    # cache state; PARALLEL measured cells ride the per-worker
-    # clients built below -- their cold-cache faces (each worker's
-    # first call) are the parallel mode's cost, reported by the
-    # same records.
-    if not opts.no_warmup:
+    def _run_warmup() -> None:
+        """One warmup pass, excluded from stats: serial runs equalize
+        cache state; PARALLEL measured cells ride the per-worker
+        clients (each worker's first call is its cold-cache face,
+        reported by the same records). Per-branch placement: a
+        refusable parallel run burns no warmup calls."""
+        if opts.no_warmup:
+            return
         for prompt_index, prompt in enumerate(prompts):
             for model in models:
                 warmup_records.append(
-                    _stamped_call(client, (prompt_index, model, prompt), warmup=True)
-                )
+                    _stamped_call(client, (prompt_index, model, prompt), warmup=True))
 
     # Round-robin interleave: prompt-major, then run, then model --
     # cell k of model A, then cell k of model B. Server weather
@@ -207,11 +233,21 @@ def run_bench(opts: BenchOptions, client: Any, *, client_factory: Callable[[], A
                     yield prompt_index, model, prompt
 
     cells = list(_iter_cells())
-
     if parallel <= 1:
+        _run_warmup()
         for cell in cells:
             all_records.append(_stamped_call(client, cell, warmup=False))
     else:
+        if client_factory is None:
+            raise LLMKitConfigurationError(
+                "--parallel > 1 needs a client_factory: the bench builds "
+                "one client per worker thread (the client is not "
+                "thread-safe by contract -- usage accumulators, provider "
+                "caches, connection pools race under shared threads); "
+                "ride cmd_bench's factory or pass your own builder")
+        worker_factory = client_factory
+        _run_warmup()
+
         # --parallel K is K in-flight calls PER MODEL. A ring is K consecutive
         # runs of every model (cells are already run-major, model-minor), fired
         # together; rings run one after another, so every model sees the same
@@ -231,27 +267,21 @@ def run_bench(opts: BenchOptions, client: Any, *, client_factory: Callable[[], A
         # pools would race under shared threads). The factory builds
         # one client per worker thread (reused across its cells, so
         # per-worker cache state stays warm) and its products close
-        # with the pool; a factory-less caller (the test harness's
-        # thread-tolerant doubles) falls back to the one shared
-        # client -- the production face always rides the factory
-        # (cmd_bench passes it).
+        # with the pool. A factory-less parallel run is refused at
+        # the gate above; every parallel worker builds its own
+        # client here.
         _pool_lock = threading.Lock()
         built: list[Any] = []
 
         def _tracked_make() -> Any:
-            if client_factory is not None:
-                cl = client_factory()
-                # The append rides the run-scoped lock: CPython makes
-                # list.append atomic in practice, but the cleanup read
-                # below pairs with it -- the same care the ExitStack's
-                # own lock takes.
-                with _pool_lock:
-                    built.append(cl)
-                return cl
-            # The factory-less face: the caller's shared client (the
-            # test doubles ride it) -- never tracked, so never closed.
-            return client
-
+            cl = worker_factory()
+            # The append rides the run-scoped lock: CPython makes
+            # list.append atomic in practice, but the cleanup read
+            # below pairs with it -- the same care the ExitStack's
+            # own lock takes.
+            with _pool_lock:
+                built.append(cl)
+            return cl
         _local = threading.local()
 
         def _call_bound(cell: tuple[int, str, str]) -> BenchRecord:
@@ -312,8 +342,8 @@ def run_bench(opts: BenchOptions, client: Any, *, client_factory: Callable[[], A
             raise
         finally:
             # The factory's products close with the pool (they are
-            # bench-owned); the factory-less face's fallback is the
-            # CALLER's client and never closes here. A settled pool
+            # bench-owned); the caller's own client is never closed
+            # here. A settled pool
             # closes under the run-scoped lock; a crashed run
             # drained its in-flight calls in the except arm, so its
             # close is race-free too. An interrupted run closes
@@ -343,7 +373,7 @@ def run_bench(opts: BenchOptions, client: Any, *, client_factory: Callable[[], A
     # only -- every consumer below the report reads typed fields.
     per_cell = _per_cell(all_records)
     cell_aggregates = {
-        f"{model}|{prompt_index}": _aggregate(recs, client, prices)
+        (model, prompt_index): _aggregate(recs, client, prices)
         for (model, prompt_index), recs in sorted(per_cell.items())
     }
     per_model: dict[str, list[BenchRecord]] = {}
@@ -354,8 +384,8 @@ def run_bench(opts: BenchOptions, client: Any, *, client_factory: Callable[[], A
         for model, recs in sorted(per_model.items())
     }
 
-    report = {
-        "version": __version__,
+    report: dict[str, Any] = {
+        "version": _resolve_pkg_version(),
         "timestamp": datetime.datetime.now().astimezone().isoformat(),
         "config": {
             "models": models,
@@ -380,8 +410,16 @@ def run_bench(opts: BenchOptions, client: Any, *, client_factory: Callable[[], A
     if opts.json:
         # default=str keeps provider- or record-borne oddities
         # (bytes, datetimes, arbitrary objects) from raising inside
-        # the report dump: the row rides str() instead.
-        json.dump(report, sys.stdout, indent=2, default=str)
+        # the report dump: the row rides str() instead. Tuple dict
+        # keys have no default hook -- the cell key serializes to its
+        # display spelling HERE (one home); the typed tuple stays the
+        # report's internal face.
+        json.dump(
+            {**report, "cells": {
+                f"{model}|{prompt_index}": agg
+                for (model, prompt_index), agg in report["cells"].items()
+            }},
+            sys.stdout, indent=2, default=str)
         print()
     else:
         _print_human(report)

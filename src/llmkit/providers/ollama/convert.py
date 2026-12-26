@@ -39,7 +39,7 @@ def _format_schema_to_ollama(
     loose free-form JSON mode. There is no separate strict flag.
 
     The canonical strict flag maps onto those two semantics
-    (spec 105, D3):
+    (spec 105):
 
     - ``None`` -> ``None`` (caller gates on this).
     - ``ResponseSchema(strict=True)`` -> the unwrapped ``.schema``
@@ -266,7 +266,7 @@ def _ollama_response_to_chat(
         provider=provider_key,
         usage=usage,
         finish_reason=normalize_finish_reason(
-            "ollama", data.get("done_reason"), bool(tool_calls)),
+            provider_key, data.get("done_reason"), bool(tool_calls)),
         reasoning=thinking,
         tool_calls=tool_calls,
     )

@@ -32,7 +32,6 @@ from __future__ import annotations
 import argparse
 from typing import Any, Callable, Iterator
 
-from llmkit import __version__
 from llmkit.cli_helpers.cli_call import (
     EXIT_OK,
     EXIT_PROVIDER_ERROR,
@@ -83,6 +82,13 @@ from llmkit.bench.runs import (
     run_bench,
 )
 
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    # The re-export spell checked (pyflakes/mypy) while the runtime
+    # face stays lazy -- PEP 562's ``__getattr__`` below resolves it.
+    from llmkit import __version__
+
 __all__ = [
     "_DEFAULT_PROMPT",
     "_MEDIAN_QUANTILE",
@@ -122,6 +128,17 @@ __all__ = [
 ]
 
 
+def __getattr__(name: str) -> Any:
+    """PEP 562 lazy face: ``__version__`` resolves on first access
+    (the module import stays I/O-free); anything else stays an
+    AttributeError."""
+    if name == "__version__":
+        from llmkit import __version__ as _version
+
+        return _version
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
 def cmd_bench(
     opts: BenchOptions,
     build_client: Callable[[ProviderOptions], Any],
@@ -134,23 +151,32 @@ def cmd_bench(
     usage errors 2, internal 3).
 
     The worker factory rides ``untracked_builder`` (the owned face:
-    the bench closes its worker clients with the pool itself),
-    falling back to ``build_client`` for the test doubles.
+    the bench closes its worker clients with the pool itself); the
+    factory is unused in the single-worker face, and a parallel run
+    without the untracked builder refuses typed (the double-close
+    face).
     """
     try:
+        # The door check rides before the client build: a refusable
+        # run never pays the provider handshake. Worker clients are
+        # bench-owned -- they ride the untracked builder so the
+        # process-exit stack never sees them (a stack entry the pool
+        # would close again is the double-close face; worker-side
+        # stack entries are the concurrent-entry race face); the
+        # fallback is single-worker only.
+        if untracked_builder is None and opts.parallel > 1:
+            raise LLMKitConfigurationError(
+                "bench --parallel > 1 needs an untracked_builder: "
+                "worker clients are bench-owned and close with the "
+                "pool, never as process-exit stack entries; the CLI "
+                "passes cli_client.build_client_untracked")
         client = build_client(opts.config)
-        # Worker clients are bench-owned -- they ride the untracked
-        # builder so the process-exit stack never sees them (a stack
-        # entry the pool would close again is the double-close face;
-        # worker-side stack entries are the concurrent-entry race
-        # face).
         factory = untracked_builder or build_client
         return run_bench(
             opts, client, client_factory=lambda: factory(opts.config)
         )
     except Exception as e:
-        return cli_handle_error_debug(
-            e, bool(getattr(opts, "debug", False)))
+        return cli_handle_error_debug(e, opts.debug)
 
 def _positive_int(raw: str) -> int:
     """Type for ``--runs``/``--parallel``: non-positive values crash

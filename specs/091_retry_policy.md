@@ -101,7 +101,9 @@ deterministic until re-seeded).
 The `retry_budget` is the **total wall-clock time** for all retry
 waits combined. If 3 retries at 0.5s/1s/2s = 3.5s total wait,
 and the budget is 30s, the full backoff schedule applies. If the
-budget is 2s, the third retry waits 0s (budget exhausted).
+budget is 2s, the third retry waits the REMAINING budget only
+(capped-wait: a positive fraction of its scheduled 2s -- a wait
+never exceeds the budget's remainder).
 
 When the budget is exhausted, the last error is raised immediately
 — no further waits.
@@ -161,6 +163,11 @@ complete/stream) compute their wait through this one function.
   `LLMKitProviderError`s), so the classification falls to the final
   `return False`. Configuration mistakes, wrong-lifecycle usage, and
   unparseable model text are permanent conditions.
+- **`LLMKitStreamTextOverflowError`** — the stream-text cap's caller
+  policy abort: an `_NON_RETRYABLE` tuple member (it subclasses
+  `LLMKitRequestError`, not `LLMKitProviderError`; the explicit
+  membership keeps the abort non-retryable regardless) — the abort
+  never retries.
 
 **Key design decision:** 4xx errors are non-retryable. This means
 a malformed request or model-not-found failure fails fast. The
@@ -168,6 +175,17 @@ exceptions are 5xx (server errors), 408 (request timeout),
 transport errors, `JSONDecodeError` (truncated body), and
 `LLMKitRateLimitError` (429), which are always retryable because the
 server or network — not the request — is at fault.
+
+**Declared retryability (the encoding):** retryability lives ON the
+error classes — `LLMKitProviderError` carries ``retryable``;
+`None` derives from the rules above (the status rule for provider
+errors), a declared `True` / `False` wins, and the shipped
+declarations are `LLMKitAuthError` / `LLMKitQuotaError`
+non-retryable and `LLMKitRateLimitError` /
+`LLMKitMalformedResponseError` retryable. `_is_retryable` reads the
+declaration down the MRO; a new provider-error subclass derives
+from the status rule unless it declares. One home for the
+classification: the class itself, not a parallel table.
 
 **Classification principle:** classify once, decide once.
 Classification happens at the boundary (status code → typed error,
@@ -225,15 +243,20 @@ the expected budget are worth seeing in production logs.
 
 ### WARNING — budget exhausted
 
-When the retry budget is exhausted and the call ultimately fails:
+When the retry budget is exhausted (the budget ran out with
+retries still remaining -- the give-up face distinct from
+retries-exhausted):
 
 ```
-WARNING [llmkit.llmclient] openai/gpt-4o failed after 3 retries (total wait: 3.5s) last error: LLMKitRateLimitError: slow down
+WARNING [llmkit.llmclient] openai/gpt-4o failed: retry budget exhausted (9.2s used, 10.0s budget) last error: LLMKitRateLimitError: slow down
 ```
 
-This is logged when the last retry attempt fails and the full
-budget has been consumed. It tells the caller: "we tried, but
-it didn't work."
+This is logged when the retry budget runs out mid-loop, before
+the retry arithmetic gives up. It tells the caller: "we tried,
+but it didn't work." The retries-exhausted face -- the same
+give-up shape after the LAST retry attempt -- keeps its own
+"failed after N retries" wording, so operators matching log
+lines never conflate budget exhaustion with retry exhaustion.
 
 The stream path logs its own wording through the
 `exhausted_log` / `budget_exhausted_log` hooks the client engine

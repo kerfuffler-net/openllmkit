@@ -24,13 +24,18 @@ The framing yields typed
 
 Line primitives (``resp.iter_lines()`` sync / ``resp.aiter_lines()``
 async) stay per-path -- a sync generator cannot consume an async iterator,
-so the sync and async wrappers each iterate their own line primitive and
-feed it through the shared per-line step. A real ``httpx.Response``
+so the sync and async shells each iterate their own source. The bounded
+byte-to-line rules (the BOM strip, the terminator scan, both ceilings, the
+bare-CR tail face) live in ONE home, :class:`_BoundedLineStepper`: the
+shells hold only their source iteration and feed chunks through it, so a
+rule lands once and both faces obey. A real ``httpx.Response``
 carries its wire as bytes through ``iter_bytes()`` / ``aiter_bytes()``:
-the bounded byte splitter (``_iter_bounded_lines`` twins) is its line
-source, with each line capped at ``_MAX_LINE_BYTES``; a non-Response
+the stepper is its line source, with each line capped at
+``_MAX_LINE_BYTES``; a non-Response
 double (a spec'd line-only test double) rides the line primitive it
-provides.
+provides -- through the same bounds (the per-line byte cap + the
+head BOM strip; the byte-splitting rules have no face on a
+pre-split source).
 """
 
 from __future__ import annotations
@@ -80,118 +85,171 @@ def _decode_wire_line(line: bytes, provider_key: str) -> str:
 
 def _split_wire_line(
     buf: bytearray, start: int = 0,
-) -> tuple[int, int]:
-    """Return ``(end_i, next_i)`` for the first line whose end lives
-    at or after ``start`` in the buffer, or ``(-1, -1)`` when no line
-    is complete yet. A line ends at CRLF, LF, or CR (the SSE-spec
-    terminator set, byte-exact); a CR at the buffer's tail is not
-    complete yet -- a following byte may complete a CRLF -- so the
-    head waits for more bytes."""
+) -> tuple[int, int, int]:
+    """Return ``(end_i, next_i, resume_i)`` for the first line whose
+    end lives at or after ``start`` in the buffer, or
+    ``(-1, -1, resume_i)`` when no line is complete yet --
+    ``resume_i`` names where the next scan may start, so the caller
+    never re-scans bytes already found terminator-free. A line ends
+    at CRLF, LF, or CR (the SSE-spec terminator set, byte-exact); a
+    CR at the buffer's tail is not complete yet -- a following byte
+    may complete a CRLF -- so the scan resumes AT that CR, and a
+    scan that reaches the end clean resumes at the last byte (it may
+    yet open a CRLF with the next chunk's first byte)."""
     n = len(buf)
     for i in range(start, n):
         b = buf[i]
         if b == 0x0A:  # LF
-            return i, i + 1
+            return i, i + 1, -1
         if b == 0x0D:  # CR
             if i + 1 == n:
-                return -1, -1  # possibly a CRLF half; wait for bytes
+                return -1, -1, i  # possibly a CRLF half; resume at the CR
             if buf[i + 1] == 0x0A:
-                return i, i + 2  # CRLF
-            return i, i + 1  # bare CR
-    return -1, -1
+                return i, i + 2, -1  # CRLF
+            return i, i + 1, -1  # bare CR
+    # Nothing examined carries a terminator: resume at the last byte
+    # (never behind the scan front), or at ``start`` when the scan is
+    # already past the end (the next chunk's bytes extend buf there).
+    return -1, -1, start if start >= n - 1 else n - 1
+
+
+class _BoundedLineStepper:
+    """The ONE home for the bounded byte-to-line rules: the BOM strip,
+    the SSE-spec terminator scan, the per-line byte cap, the post-scan
+    payload bound, and the bare-CR tail face. The sync and async shells
+    hold only their source iteration and feed chunks through
+    :meth:`step` -- a rule here lands once, and both faces obey it."""
+
+    def __init__(self, provider_key: str) -> None:
+        self._provider_key = provider_key
+        self._buf = bytearray()
+        self._head = True
+        # The scan cursor: the first buffer index the next step() may
+        # examine. Bytes before it carry no terminator, so a chunked
+        # stream scans its retained tail ONCE (a re-scan from zero on
+        # every chunk would be quadratic in the unterminated tail).
+        self._scan = 0
+
+    def step(self, chunk: bytes) -> Generator[str, None, None]:
+        """Absorb one network chunk; yield every completed line."""
+        buf = self._buf
+        buf.extend(chunk)
+        if self._head and len(buf) >= 3:
+            if buf.startswith(_WIRE_BOM):
+                del buf[:3]
+                # The strip shifts every absolute position: the stored
+                # cursor shifts with it (a BOM split across chunks is
+                # the only delayed-strip face).
+                self._scan = max(self._scan - 3, 0)
+            self._head = False
+        # Two coordinates: the scan cursor only bounds re-examination
+        # of the retained prefix; the LINE starts at 0 -- the retained
+        # tail is the current partial line, so a line completing across
+        # chunks yields its whole span, and an empty-line dispatch
+        # separator (a terminator at the line's own start) is preserved.
+        scan = self._scan
+        line_start = 0
+        while True:
+            end, nxt, resume = _split_wire_line(buf, scan)
+            if end < 0:
+                self._scan = resume
+                break
+            if end - line_start > _MAX_LINE_BYTES:
+                raise LLMKitMalformedResponseError(
+                    self._provider_key, None,
+                    f"stream line exceeds the byte cap ({_MAX_LINE_BYTES})",
+                )
+            yield _decode_wire_line(
+                bytes(buf[line_start:end]), self._provider_key)
+            line_start = nxt
+            scan = nxt
+        del buf[:line_start]
+        self._scan = max(self._scan - line_start, 0)
+        if len(buf) > _MAX_LINE_BYTES:
+            raise LLMKitMalformedResponseError(
+                self._provider_key, None,
+                f"stream line exceeds the byte cap ({_MAX_LINE_BYTES})",
+            )
+
+    def final(self) -> Generator[str, None, None]:
+        """Absorb stream end: the tail face -- a bare CR at stream end
+        is a complete CR terminator (the head-wait heuristic only
+        applies while bytes can still arrive mid-stream)."""
+        buf = self._buf
+        if buf:
+            if buf[-1] == 0x0D:
+                yield _decode_wire_line(bytes(buf[:-1]), self._provider_key)
+            else:
+                yield _decode_wire_line(bytes(buf), self._provider_key)
 
 
 def _iter_bounded_lines(
     resp: httpx.Response, provider_key: str,
 ) -> Generator[str, None, None]:
-    """Yield wire lines read through ``resp.iter_bytes()``, bounded.
-
-    One wire line is capped at ``_MAX_LINE_BYTES`` whatever the chunk
-    faces look like: a line over the ceiling is refused typed whole,
-    before its content is yielded. The terminator scan handles the
-    SSE-spec set (CRLF, LF, CR) and shifts the buffer once per chunk
-    (the scan index walks completed lines, so no per-line shifting).
-    Decoding per completed line is safe across chunk boundaries: no
-    UTF-8 continuation byte equals a terminator byte, so a line
-    boundary never splits a multibyte sequence.
-    """
-    buf = bytearray()
-    head = True
+    """Sync shell: iterate ``resp.iter_bytes()`` through the shared
+    bounded-line stepper (the shell holds no rules of its own)."""
+    stepper = _BoundedLineStepper(provider_key)
     for chunk in resp.iter_bytes():
-        buf.extend(chunk)
-        if head and len(buf) >= 3:
-            if buf.startswith(_WIRE_BOM):
-                del buf[:3]
-            head = False
-        scan = 0
-        while True:
-            end, nxt = _split_wire_line(buf, scan)
-            if end < 0:
-                break
-            if end - scan > _MAX_LINE_BYTES:
-                raise LLMKitMalformedResponseError(
-                    provider_key, None,
-                    f"stream line exceeds the byte cap ({_MAX_LINE_BYTES})",
-                )
-            yield _decode_wire_line(bytes(buf[scan:end]), provider_key)
-            scan = nxt
-        if scan:
-            del buf[:scan]
-        if len(buf) > _MAX_LINE_BYTES:
-            raise LLMKitMalformedResponseError(
-                provider_key, None,
-                f"stream line exceeds the byte cap ({_MAX_LINE_BYTES})",
-            )
-    if buf:
-        if buf[-1] == 0x0D:
-            # A bare CR at stream end is a complete CR terminator (the
-            # head-wait heuristic only applies while bytes can still
-            # arrive mid-stream).
-            yield _decode_wire_line(bytes(buf[:-1]), provider_key)
-        else:
-            yield _decode_wire_line(bytes(buf), provider_key)
+        yield from stepper.step(chunk)
+    yield from stepper.final()
 
 
 async def _aiter_bounded_lines(
     resp: httpx.Response, provider_key: str,
 ) -> AsyncGenerator[str, None]:
-    """Async twin of :func:`_iter_bounded_lines`."""
-    buf = bytearray()
-    head = True
+    """Async shell: the twin spelling (``async for`` over
+    ``resp.aiter_bytes()``); every rule lives in the shared stepper."""
+    stepper = _BoundedLineStepper(provider_key)
     async for chunk in resp.aiter_bytes():
-        buf.extend(chunk)
-        if head and len(buf) >= 3:
-            if buf.startswith(_WIRE_BOM):
-                del buf[:3]
-            head = False
-        scan = 0
-        while True:
-            end, nxt = _split_wire_line(buf, scan)
-            if end < 0:
-                break
-            if end - scan > _MAX_LINE_BYTES:
-                raise LLMKitMalformedResponseError(
-                    provider_key, None,
-                    f"stream line exceeds the byte cap ({_MAX_LINE_BYTES})",
-                )
-            yield _decode_wire_line(bytes(buf[scan:end]), provider_key)
-            scan = nxt
-        if scan:
-            del buf[:scan]
-        if len(buf) > _MAX_LINE_BYTES:
-            raise LLMKitMalformedResponseError(
-                provider_key, None,
-                f"stream line exceeds the byte cap ({_MAX_LINE_BYTES})",
-            )
-    if buf:
-        if buf[-1] == 0x0D:
-            # A bare CR at stream end is a complete CR terminator (the
-            # head-wait heuristic only applies while bytes can still
-            # arrive mid-stream).
-            yield _decode_wire_line(bytes(buf[:-1]), provider_key)
-        else:
-            yield _decode_wire_line(bytes(buf), provider_key)
+        for line in stepper.step(chunk):
+            yield line
+    for line in stepper.final():
+        yield line
 
+
+def _cap_wire_line(line: Any, provider_key: str) -> Any:
+    """The line-only path's per-line byte cap: one rule home; the
+    typed refusal faces the stepper's own."""
+    if len(line.encode("utf-8", "surrogatepass")) > _MAX_LINE_BYTES:
+        raise LLMKitMalformedResponseError(
+            provider_key, None,
+            f"stream line exceeds the byte cap ({_MAX_LINE_BYTES})",
+        )
+    return line
+
+
+def _shelled_lines(
+    lines: Iterable[Any], provider_key: str,
+) -> Generator[str, None, None]:
+    """Line-only doubles ride the same bounds as the byte path: the
+    head BOM strip and the per-line byte cap (the byte-splitting
+    rules have no face here -- the source arrives pre-split;
+    the sync and async shells hold only their source iteration)."""
+    head = True
+    for line in lines:
+        if head:
+            if isinstance(line, bytes) and line.startswith(_WIRE_BOM):
+                line = line[len(_WIRE_BOM):]
+            elif isinstance(line, str) and line.startswith("\ufeff"):
+                line = line[1:]
+            head = False
+        yield _cap_wire_line(line, provider_key)
+
+
+async def _ashelled_lines(
+    lines: AsyncIterable[Any], provider_key: str,
+) -> AsyncGenerator[str, None]:
+    """Async twin spelling (the sync and async shells hold only their
+    source iteration; the cap rule lives once, in _cap_wire_line)."""
+    head = True
+    async for line in lines:
+        if head:
+            if isinstance(line, bytes) and line.startswith(_WIRE_BOM):
+                line = line[len(_WIRE_BOM):]
+            elif isinstance(line, str) and line.startswith("\ufeff"):
+                line = line[1:]
+            head = False
+        yield _cap_wire_line(line, provider_key)
 
 
 # -- SSE framing -----------------------------------------------------------
@@ -370,7 +428,8 @@ def iter_sse_lines(
     if isinstance(resp, httpx.Response):
         raw_lines = _iter_bounded_lines(resp, provider_key)
     else:
-        raw_lines = resp.iter_lines()
+        # A spec'd line-only double: the same bounds ride its lines.
+        raw_lines = _shelled_lines(resp.iter_lines(), provider_key)
     for raw_line in raw_lines:
         for event in _process_sse_line(state, raw_line, provider_key):
             yield event
@@ -406,7 +465,7 @@ async def aiter_sse_lines(
     if isinstance(resp, httpx.Response):
         raw_lines = _aiter_bounded_lines(resp, provider_key)
     else:
-        raw_lines = resp.aiter_lines()
+        raw_lines = _ashelled_lines(resp.aiter_lines(), provider_key)
     async for raw_line in raw_lines:
         for event in _process_sse_line(state, raw_line, provider_key):
             yield event
@@ -505,7 +564,8 @@ def iter_ndjson_lines(
     if isinstance(resp, httpx.Response):
         raw_lines = _iter_bounded_lines(resp, provider_key)
     else:
-        raw_lines = resp.iter_lines()
+        # A spec'd line-only double: the same bounds ride its lines.
+        raw_lines = _shelled_lines(resp.iter_lines(), provider_key)
     for line in raw_lines:
         if line:
             yield line
@@ -524,7 +584,7 @@ async def aiter_ndjson_lines(
     if isinstance(resp, httpx.Response):
         raw_lines = _aiter_bounded_lines(resp, provider_key)
     else:
-        raw_lines = resp.aiter_lines()
+        raw_lines = _ashelled_lines(resp.aiter_lines(), provider_key)
     async for line in raw_lines:
         if line:
             yield line

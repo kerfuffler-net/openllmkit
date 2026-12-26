@@ -1,4 +1,4 @@
-"""Live smoke cases (plan: plans/2026-10-18_v1_finish_plan.md; current_state item 0).
+"""Live smoke cases.
 
 Each case pins a behavior we were burned by, against real provider calls. Assertions are on shape and
 invariants, never on model wording. Run on demand: ``pytest -m live tests/live``. See conftest.py for the
@@ -88,7 +88,7 @@ def test_a_tiny_cap_on_a_thinking_model_truncates(ctx):
 
 def test_an_oversize_cap_is_a_typed_provider_error_where_the_vendor_refuses(ctx):
     if ctx.provider not in ('openai', 'anthropic'):
-        pytest.skip(f'{ctx.provider} accepts an oversize cap (live-probed 2026-10-17/18)')
+        pytest.skip(f"{ctx.provider} rides the family oversize-cap posture; the typed refusal pin stays openai/anthropic-only")
     limit = ctx.info().max_output_tokens
     assert limit, 'the bundle row should carry a live output limit'
     with pytest.raises(LLMKitProviderError) as e:

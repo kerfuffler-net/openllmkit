@@ -2,7 +2,8 @@
 
 ``provider.py`` holds ``GeminiProvider``; ``convert.py`` the request-side
 conversion helpers; ``parse.py`` the response, usage and SSE helpers;
-``models.py`` the model-list entry translation. Import helpers from their
+``models.py`` the model-list entry translation; ``media.py`` the audio
+codec and media payload faces. Import helpers from their
 concrete modules.
 """
 

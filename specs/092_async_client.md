@@ -50,13 +50,9 @@ class AnthropicProvider(LLMProvider):
         # Async streaming — async SSE read
         ...
 
-    def embed(self, model, texts):
-        # Sync embeddings
-        ...
-
-    async def aembed(self, model, texts):
-        # Async embeddings
-        ...
+    # (embed/aembed are NOT in this example: the ABC's default
+    # raises LLMKitNotSupportedError on anthropic -- embeddings live
+    # on ollama/openai only.)
 ```
 
 The payload-building helpers (`_build_payload`, `_parse_response`,
@@ -181,8 +177,10 @@ class ClientMixin:
         retry_budget: float | None = _UNSET,
         retry_backoff: float | None = _UNSET,
         # ... further constructor fields: default_transcribe_model,
-        #     default_speak_model, model_data_files, max_audio_bytes,
-        #     max_message_bytes, model_data_dir
+        #     default_speak_model, max_stream_text (the aggregate
+        #     streamed-text cap), enforce_transport_audit, model_data_files,
+        #     max_audio_bytes, max_message_bytes, model_data_dir,
+        #     confine_model_data
     ):
         cfg = merge(config, overrides)  # config never mutated
         self._default_provider = cfg.default_provider
@@ -286,8 +284,11 @@ class LLMClient(SyncIOMixin):
     def speak(self, text: str, *, model: str | None = None,
               speed: float | None = None, volume: float | None = None,
               sentence_pause_s: float | None = None,
-              comma_pause_s: float | None = None) -> SynthesisResult:
-        # spec 106: the local synthesis route (the onnx provider)
+              comma_pause_s: float | None = None,
+              voice: str | None = None) -> SynthesisResult:
+        # provider-generic media door: gemini rides the network
+        # (one typed call, the voice read from options/model),
+        # onnx rides the local synthesis route (spec 106)
 
     def resolve_model_info(self, model_id: str, provider: str | None = None) -> ModelInfo | None:
         # The resolution ladder, resolve-once cached per instance.
@@ -295,6 +296,13 @@ class LLMClient(SyncIOMixin):
         # (the live rung); only a successful resolved row is cached -- a
         # row degraded by a transport failure is never cached and the
         # next call retries (spec 050).
+
+    def generate_image(self, prompt: str, *, model: str | None = None) -> ChatResponse:
+        # spec 117: the generate_image intent (provider-generic;
+        # gemini rides the network; the mock scripts it)
+
+    def agenerate_image(self, prompt: str, *, model: str | None = None) -> ChatResponse:
+        # The async twin.
 
     def __enter__(self) -> "LLMClient": ...
     def __exit__(self, *exc) -> None: ...
@@ -361,7 +369,8 @@ class AsyncLLMClient(AsyncIOMixin):
                      speed: float | None = None,
                      volume: float | None = None,
                      sentence_pause_s: float | None = None,
-                     comma_pause_s: float | None = None) -> "SynthesisResult":
+                     comma_pause_s: float | None = None,
+                     voice: str | None = None) -> "SynthesisResult":
         # Async speak twin (spec 276): deterministic local call,
         # worker-thread hop (the mixin law these twins share).
 
@@ -404,8 +413,11 @@ class AsyncLLMClient(AsyncIOMixin):
         by ``swap_provider`` for the async close) are drained and
         cleared here. Lock order: ``_async_lock`` first, then
         ``_lock`` -- never reversed. The provider claim (dict
-        snapshot + clear) is atomic under both locks; the closing
-        work happens outside them.
+        snapshot + clear) is atomic under both locks; the sync close's
+        blocking ``prov.close()`` runs outside the locks (the loop
+        stays serving), while the async pass holds ``_async_lock``
+        across its ``await prov.aclose()`` calls (an in-flight async
+        teardown is the very race the lock serializes).
 
         ``close()`` (sync) refuses while any provider holds a live async client, so
         ``aclose()`` always owns the async teardown.
@@ -413,11 +425,13 @@ class AsyncLLMClient(AsyncIOMixin):
 ```
 
 The async ``__init__`` override lives on
-``AsyncIOMixin`` (the kwarg surface is entirely the mixin's; it
-attaches ``_async_lock``, an asyncio.Lock, after the mixin
-constructor runs). ``AsyncLLMClient`` inherits it; the sync
+``AsyncIOMixin``; it attaches ``_async_locks``, a
+WeakKeyDictionary keyed by running event loop -- one asyncio.Lock
+per loop (a single Lock shared by two concurrent loops fails the
+second; the ``_async_lock`` property creates the calling loop's
+lock on first use). ``AsyncLLMClient`` inherits it; the sync
 client allocates no
-asyncio.Lock. ``close()`` is overridden: it raises
+cross-loop asyncio.Lock. ``close()`` is overridden: it raises
 ``LLMKitLifecycleError`` before changing any state while a
 provider holds a live async client (a sync close cannot await
 it); teardown from an event loop is ``await aclose()``.
@@ -525,9 +539,8 @@ async client after the async-close pass; the sweep re-acloses any
 provider still declaring a live async client (idempotent aclose), so
 a born-while-draining client never leaks.
 
-During a metadata outage the resolved-row stand-down spaces the live
-refetches behind the last-known row (attempt-count based; the memo
-is not a cache entry) — see the cache-ownership rider in spec 050.
+A degraded resolution caches nothing by design (the resolve-once
+law, spec 050): every call retries the live fetch.
 
 **Why the lock split is correct, not a smell.** The
 sync `threading.Lock` and the async `asyncio.Lock` are not a redundant

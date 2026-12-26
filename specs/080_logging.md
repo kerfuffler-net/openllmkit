@@ -227,7 +227,7 @@ logger's share of it:
 | Streaming text (`complete --stream`) | stdout | `print(chunk.text, end="", flush=True)` |
 | REPL response text (`chat`) | stderr | `print(..., file=sys.stderr)` |
 | REPL banner / model label / "Bye." | stderr | `print(..., file=sys.stderr)` |
-| Slash-command output (`/help`, `/models`, `/cost`) | stdout or stderr per command | `print(...)` |
+| Slash-command output (`/help`, `/models`, `/cost`) | stderr | `print(..., file=sys.stderr)` -- the dispatcher prints every `SlashResult.messages` entry |
 | CLI errors | stderr | `print(..., file=sys.stderr)` |
 | Provider warnings | stderr | via logger (WARNING level) |
 | Timing / usage | stderr | `print(..., file=sys.stderr)` |

@@ -371,16 +371,15 @@ class TestOpenAITranslation:
         """whisper-1 is audio-only: no chat, no tools. The old overlay
         merge leaked completion/tool_use=True into audio-only models."""
         info = translate_openai_entry({"id": "whisper-1"})
-        assert info.capabilities["audio"] is True
+        assert info.capabilities["audio_transcribe"] is True
         assert info.capabilities["completion"] is False
         assert info.capabilities["tool_use"] is False
 
     def test_tts_audio_only(self):
         info = translate_openai_entry({"id": "tts-1"})
-        assert info.capabilities["audio"] is True
+        assert info.capabilities["audio_speak"] is True
         assert info.capabilities["completion"] is False
         assert info.capabilities["tool_use"] is False
-
     def test_dall_e_image_only(self):
         """dall-e-* is the /v1/images endpoint: no chat, no tools."""
         info = translate_openai_entry({"id": "dall-e-3"})
@@ -396,17 +395,17 @@ class TestOpenAITranslation:
         """gpt-realtime* is audio+chat, but the realtime API's function
         calling is not covered by the chat-completions tool_use flag."""
         info = translate_openai_entry({"id": "gpt-realtime"})
-        assert info.capabilities["audio"] is True
+        assert info.capabilities["audio_transcribe"] is True
+        assert info.capabilities["audio_speak"] is True
         assert info.capabilities["completion"] is True
         assert info.capabilities["tool_use"] is False
-
     def test_gpt_audio_has_tool_use(self):
         """gpt-audio-* is audio+chat with tool support."""
         info = translate_openai_entry({"id": "gpt-audio-mini"})
-        assert info.capabilities["audio"] is True
+        assert info.capabilities["audio_transcribe"] is True
+        assert info.capabilities["audio_speak"] is True
         assert info.capabilities["completion"] is True
         assert info.capabilities["tool_use"] is True
-
     def test_o10_boundary_not_o1(self):
         """o10-future must NOT match the o1 prefix (boundary rule); it is
         an unknown id and gets the generic chat default."""
@@ -471,12 +470,14 @@ class TestOpenAITranslation:
         # F1: gpt-realtime* is an audio model. The id-inference
         # alone doesn't catch this; the id-table does.
         info = translate_openai_entry({"id": "gpt-realtime"})
-        assert info.capabilities.get("audio") is True
+        assert info.capabilities.get("audio_transcribe") is True
+        assert info.capabilities.get("audio_speak") is True
         assert info.capabilities.get("completion") is True
 
     def test_id_table_overrides_audio_for_gpt_audio(self):
         info = translate_openai_entry({"id": "gpt-audio-mini"})
-        assert info.capabilities.get("audio") is True
+        assert info.capabilities.get("audio_transcribe") is True
+        assert info.capabilities.get("audio_speak") is True
 
     def test_id_table_overrides_code_execution_for_gpt5(self):
         info = translate_openai_entry({"id": "gpt-5-codex"})
@@ -493,7 +494,8 @@ class TestOpenAITranslation:
         assert info.capabilities.get("completion") is True
         # No audio/code_execution since not in the table; the
         # inference sets them to False (not True).
-        assert info.capabilities.get("audio") is False
+        assert info.capabilities.get("audio_transcribe") is False
+        assert info.capabilities.get("audio_speak") is False
         assert info.capabilities.get("code_execution") is False
 
 

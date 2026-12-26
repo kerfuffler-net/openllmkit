@@ -72,7 +72,8 @@ def test_a_malformed_capabilities_row_reads_unverifiable():
 
     ok, _ = check_model_capability(
         "openai/target", "embedding",
-        _Client([("target", UserDict(embedding=False))]))
+        _Client([("target", UserDict(embedding=False))]),
+        policy="inherit")
     assert ok is True  # the visible skip face under inherit
 
     ok, reason = check_model_capability(

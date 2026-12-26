@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "openllmkit"
-version = "1.1.0"
+version = "1.2.0"
 description = "Thin, provider-agnostic abstraction over LLM HTTP APIs."
 readme = "README.md"
 # Python 3.14 is the minimum: the codebase uses 3.14 syntax and stdlib.

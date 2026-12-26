@@ -18,6 +18,32 @@ def _isolated_learner():
     set_learning(True)
 
 
+@pytest.fixture(autouse=True)
+def _pristine_llmkit_logger():
+    """Every test ends with the package logger in the library's
+    delivered state: NOTSET, root-inheriting, and no stderr handler
+    of the library's own.
+
+    The CLI entry's configure_logging() attaches one and sets an
+    explicit level; this teardown removes exactly those (handlers a
+    consumer attached independently survive -- the library never
+    owns those) and hands the logger back the way the library
+    delivers it.
+    """
+    import logging
+
+    from llmkit.diagnostics import _LLMKitStderrHandler
+
+    logger = logging.getLogger("llmkit")
+    yield
+    logger.handlers[:] = [
+        h for h in logger.handlers
+        if not isinstance(h, _LLMKitStderrHandler)
+    ]
+    logger.level = logging.NOTSET
+    logger.propagate = True
+
+
 @pytest.fixture
 def _mock_env(monkeypatch):
     """Fail-closed config: set LLMKIT_PROVIDER / LLMKIT_MODEL

@@ -12,6 +12,7 @@ import threading
 from typing import TYPE_CHECKING
 
 from llmkit.errors import LLMKitConfigurationError
+from llmkit.model_info_parse import private_info_copy
 
 if TYPE_CHECKING:
     from typing import Callable
@@ -21,21 +22,22 @@ if TYPE_CHECKING:
     from llmkit.provider import LLMProvider
 
 
-# During a metadata outage, resolved rows are not re-cached and the
-# failed fetch re-attempts are SPACED by this many served stand-in
-# calls between live attempts (attempt-count based, no clock -- the
-# same face reads deterministically in tests and in prod).
-_META_RESOLVE_BACKOFF_ATTEMPTS = 2
-
-
 class MetadataMixin:
     """The model-info resolution seam."""
 
     _lock: threading.Lock
     _resolved_model_info: "dict[tuple[str, str], ModelInfo | None]"
+    # Single-flight locks are LONG-LIVED per (provider, model) pair:
+    # never popped while HELD (a pop hands queued waiters an orphaned
+    # lock the dict can no longer reach; a later pop-by-key can delete
+    # a newer thread's entry). The holder's completion re-check serves
+    # every queued caller; a failed attempt hands the attempt to the
+    # next waiter. The map stays bounded: idle entries sweep once it
+    # tops its page (the sweep pops only unlocked locks; a racer swept
+    # between registration and acquire rides its own lock object to
+    # completion and re-checks the cache). The warned set is bounded
+    # the same size: topping the cap resets the one-per-pair throttle.
     _resolve_inflight: "dict[tuple[str, str], threading.Lock]"
-    _last_known_row: "dict[tuple[str, str], ModelInfo | None]"
-    _standin_serves: dict[tuple[str, str], int]
     _meta_warned: set[tuple[str, str]]
     _default_provider: "str | None"
     _consumer_data: "dict[str, ConsumerModelData]"
@@ -62,10 +64,10 @@ class MetadataMixin:
         network round trip. After a first successful call, every
         call with the same pair is a cache hit, never a re-fetch.
 
-        During a metadata outage the cache law is untouched:
-        failed attempts are counted, and the degraded face may
-        serve the last composed row for a few calls instead of
-        refetching per request (attempt-based stand-down).
+        A failed or degraded resolve caches nothing: every call for
+        that pair re-attempts the live fetch while no successful row
+        answers (failure honesty); ``_row_for_request`` composes the
+        bundled fallback row and throttles its WARNING per pair.
 
         ``provider`` defaults to ``self._default_provider``; the
         id may carry a ``provider/`` prefix, resolved by the same
@@ -88,94 +90,127 @@ class MetadataMixin:
         cache_key = (prov_key, model_key)
         with self._lock:
             if cache_key in self._resolved_model_info:
-                return self._resolved_model_info[cache_key]
+                # The private-copy law at this boundary: a caller's
+                # mutation can never poison the cached row (the
+                # request-path gates read exactly this object
+                # downstream). A cached None (a legal not-degraded
+                # miss) rides through uncopied.
+                cached = self._resolved_model_info[cache_key]
+                return None if cached is None else private_info_copy(cached)
             flight = self._resolve_inflight.setdefault(
                 cache_key, threading.Lock())
         with flight:
             with self._lock:
                 if cache_key in self._resolved_model_info:
-                    return self._resolved_model_info[cache_key]
-            # During an outage the stand-down rides BEFORE the live
-            # attempt: a prior success serves its last-known row for
-            # a few calls between spaced live refetches, so the fetch
-            # never fires per request. The resolved-row cache law is
-            # untouched (successful, non-degraded results only).
-            with self._lock:
-                _last = self._last_known_row.get(cache_key)
-                _served = self._standin_serves.get(cache_key, 0)
-                _standdown = (
-                    _last is not None
-                    and _served < _META_RESOLVE_BACKOFF_ATTEMPTS
-                )
-                if _standdown:
-                    self._standin_serves[cache_key] = _served + 1
-                    self._resolve_inflight.pop(cache_key, None)
-            if _standdown:
-                return _last
-            # The degraded out-list rides the ladder call: a
-            # hook-failure degrade stays cache-less so the next
-            # call retries the fetch (failure honesty, spec 050).
-            degraded: list[bool] = []
-            try:
-                prov = self.get_provider(prov_key)
-                # The write-back below rides THIS captured identity:
-                # the fetch goes through this instance, so a
-                # concurrent invalidate/swap that drops it mid-fetch
-                # must withhold the cache write (a stale row can
-                # never survive its own invalidation).
-                target = prov
-                from llmkit.capabilities import capabilities_of
+                    cached = self._resolved_model_info[cache_key]
+                    # The private-copy law at this boundary: a
+                    # caller's mutation can never poison the cached
+                    # row (the request-path gates read exactly this
+                    # object downstream). A cached None (a legal
+                    # not-degraded miss) rides through uncopied.
+                    return None if cached is None else (
+                        private_info_copy(cached))
+                # The lock is long-lived per key: queued callers
+                # serialize behind the holder and re-check here, so a
+                # finished fetch serves its cached row to everyone
+                # waiting, and a failed attempt hands the attempt to
+                # the next waiter.
+            # The flight map stays bounded: idle entries sweep once
+            # the page tops. The sweep rides the holder's side (this
+            # flight lock is held): the holder's own entry and every
+            # waiter's are held right now, so only idle leftovers
+            # drop -- a HELD lock is never popped (the race the
+            # never-pop law removed stays dead).
+            from llmkit.providers.concurrency import _idle_singleflight_sweep
+            _idle_singleflight_sweep(self._resolve_inflight, self._lock)
+            prov = self.get_provider(prov_key)
+            # The write-back below rides THIS captured identity:
+            # the fetch goes through this instance, so a
+            # concurrent invalidate/swap that drops it mid-fetch
+            # must withhold the cache write (a stale row can
+            # never survive its own invalidation).
+            target = prov
+            from llmkit.capabilities import capabilities_of
 
-                fetch_hook = None
-                if capabilities_of(prov).supports_model_info_fetch:
-                    fetch_hook = prov.fetch_model_info
-                from llmkit.model_resolve import resolve as _ladder_resolve
-                info = _ladder_resolve(
-                    prov_key, model_key,
-                    fetch_hook=fetch_hook,
-                    consumer=self._consumer_data.get(prov_key),
-                    degraded=degraded,
-                )
-            except BaseException:
-                # a failed resolve must not leave its single-flight lock behind
-                with self._lock:
-                    self._resolve_inflight.pop(cache_key, None)
-                raise
+            fetch_hook = None
+            if capabilities_of(prov).supports_model_info_fetch:
+                fetch_hook = prov.fetch_model_info
+            from llmkit.model_resolve import resolve_outcome as _ladder_resolve
+            # The ladder returns a ResolveOutcome: a hook-failure
+            # degrade (outcome.degraded) stays cache-less so the next
+            # call retries the fetch.
+            outcome = _ladder_resolve(
+                prov_key, model_key,
+                fetch_hook=fetch_hook,
+                consumer=self._consumer_data.get(prov_key),
+            )
             with self._lock:
-                if not degraded and target is self._providers.get(prov_key):
-                    self._resolved_model_info[cache_key] = info
-                    self._last_known_row[cache_key] = info
-                elif degraded:
-                    # The live attempt happened (degraded): the serve
-                    # window re-arms for the next spaced attempt.
-                    self._standin_serves[cache_key] = 0
-                self._resolve_inflight.pop(cache_key, None)
-            return info
-
+                if (not outcome.degraded
+                        and target is self._providers.get(prov_key)):
+                    cached_row = (None if outcome.info is None
+                                  else private_info_copy(outcome.info))
+                    self._resolved_model_info[cache_key] = cached_row
+                    # The store face hands a copy too: the cache and
+                    # the first caller never share one instance (the
+                    # store-then-return arm of the private-copy law).
+                    return (None if cached_row is None
+                            else private_info_copy(cached_row))
+            # The withheld-write arm (a degraded outcome, or the
+            # provider identity changed mid-fetch) rides the same
+            # private-copy law: no cache write, still a private
+            # face (nothing the caller mutates can poison a ladder
+            # or bundle row).
+            return None if outcome.info is None else (
+                private_info_copy(outcome.info))
     def _row_for_request(self, provider_key: str, model_name: str) -> "ModelInfo | None":
         """The resolved row a request reads (output cap, message cap): the cached
-        ladder answer, fetched on first use. A typed metadata failure NEVER fails
-        a completion: the request proceeds on the bundle-composed row (no live
-        data), which is NOT cached, so the next call retries the fetch."""
+        ladder answer, fetched on first use. A transient metadata failure never
+        fails a completion: the request proceeds on the bundle-composed row (no
+        live data), which is NOT cached, so the next call retries the fetch. A
+        non-transient failure (config, bug-shaped) logs an ERROR with its stack;
+        if the bundled data itself is unreadable, that error surfaces."""
         try:
             row = self._resolve_model_info(model_name, provider_key)
             with self._lock:
                 self._meta_warned.discard((provider_key, model_name))
             return row
         except Exception as e:
-            # ANY fetch failure degrades the same way the typed lane
-            # does: the provider hook may raise transport or decode
-            # errors the typed hierarchy does not own, and the request
-            # still proceeds on the bundle-composed row (the warning
-            # log keeps the visibility identical). The warning is
-            # throttled to once per (provider, model) -- a long outage
-            # must not emit one WARNING per request.
-            with self._lock:
-                if (provider_key, model_name) not in self._meta_warned:
-                    self._meta_warned.add((provider_key, model_name))
-                    self._log.warning(
-                        "model metadata fetch failed for %s/%s (%s: %s); using bundled data, will retry",
-                        provider_key, model_name, type(e).__name__, e)
-            from llmkit.model_resolve import compose as _compose
-            return _compose(provider_key, model_name, None,
+            # The completion-never-fails law holds for the transient
+            # face: the request proceeds on the bundle-composed row.
+            # The FACES differ: a transport/decode failure (the
+            # ladder's net) is an outage -- a throttled WARNING,
+            # retried next call. Config failures and bug-shaped errors
+            # (the ladder propagated them) are deterministic: an ERROR
+            # with its stack, every occurrence, never an outage
+            # promise.
+            from llmkit.model_resolve import (
+                _TRANSPORT_DECODE_NET, compose as _compose,
+            )
+            from llmkit.providers.concurrency import SINGLEFLIGHT_MAP_MAX
+            if isinstance(e, _TRANSPORT_DECODE_NET):
+                with self._lock:
+                    if len(self._meta_warned) >= SINGLEFLIGHT_MAP_MAX:
+                        # The warned set tops its cap: reset the
+                        # one-per-pair throttle (the next failure of
+                        # any pair warns once again).
+                        self._meta_warned.clear()
+                    if (provider_key, model_name) not in self._meta_warned:
+                        self._meta_warned.add((provider_key, model_name))
+                        self._log.warning(
+                            "model metadata fetch failed for %s/%s (%s: %s); using bundled data, will retry",
+                            provider_key, model_name, type(e).__name__, e)
+            else:
+                self._log.error(
+                    "model metadata fetch for %s/%s raised a "
+                    "non-transient failure (%s: %s)",
+                    provider_key, model_name, type(e).__name__, e,
+                    exc_info=True,
+                )
+            # The fallback composes the STRIPPED id: a prefixed name
+            # resolves its rows by the bare id (the same split the
+            # ladder rides).
+            model_key = model_name
+            if "/" in model_name and model_name.split("/", 1)[0] == provider_key:
+                model_key = model_name.split("/", 1)[1]
+            return _compose(provider_key, model_key, None,
                             consumer=self._consumer_data.get(provider_key))

@@ -266,6 +266,12 @@ def test_consumer_data_dir_type_refuses_typed():
         _load_consumer_data(cfg, None)
 
 
+def test_confine_model_data_non_bool_refuses_typed():
+    with pytest.raises(LLMKitConfigurationError,
+                       match="confine_model_data must be a bool"):
+        _config(confine_model_data="yes").validate()
+
+
 # -- ModelInfo capabilities unchanged by the reader-side hardening --
 
 

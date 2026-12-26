@@ -114,7 +114,7 @@ class TestLoadChatSystem:
         from llmkit.cli_helpers.repl import load_chat_system
 
         args = Namespace(system="hello", system_file=None)
-        assert load_chat_system(args) == "hello"
+        assert load_chat_system(args) == ("hello", None)
 
     def test_load_chat_system_returns_none_when_unset(self):
         """``--system`` and ``--system-file`` both unset: returns None."""
@@ -122,7 +122,7 @@ class TestLoadChatSystem:
         from llmkit.cli_helpers.repl import load_chat_system
 
         args = Namespace(system=None, system_file=None)
-        assert load_chat_system(args) is None
+        assert load_chat_system(args) == (None, None)
 
     def test_load_chat_system_reads_system_file(self, tmp_path):
         """``--system-file`` is read and the contents returned."""
@@ -132,7 +132,7 @@ class TestLoadChatSystem:
         f = tmp_path / "system.txt"
         f.write_text("you are a helpful assistant")
         args = Namespace(system=None, system_file=str(f))
-        assert load_chat_system(args) == "you are a helpful assistant"
+        assert load_chat_system(args) == ("you are a helpful assistant", None)
 
     def test_load_chat_system_prints_error_on_missing_file(
         self, tmp_path, capsys
@@ -146,7 +146,7 @@ class TestLoadChatSystem:
         missing = tmp_path / "nope.txt"
         args = Namespace(system=None, system_file=str(missing))
         result = load_chat_system(args)
-        assert result is None
+        assert result[0] is None and result[1]
         captured = capsys.readouterr()
         assert "Error:" in captured.err
         assert "cannot read system file" in captured.err
@@ -721,7 +721,9 @@ def test_non_utf8_loader_faces_return_none(tmp_path, capsys):
 
     chat = options_for(build_parser().parse_args(
         ["chat", "--system-file", str(blob)]))
-    assert load_chat_system(chat) is None
+    _chat_sys, _chat_err = load_chat_system(chat)
+    assert _chat_sys is None
+    assert _chat_err is not None and "Error" in _chat_err
     assert "Error" in capsys.readouterr().err
 
 
@@ -841,7 +843,7 @@ def test_cli_handle_error_debug_maps_then_reraises(capsys):
     assert "TypeError: bad shape" in captured.err
 
 
-# --- The capped-read wave: the primitive's door faces ---
+# --- The capped-read door: the primitive's door faces ---
 
 
 def test_read_capped_file_refuses_a_negative_cap():
@@ -966,3 +968,56 @@ def test_iter_stream_callback_failure_propagates_bare():
     res5 = iter_stream([_SIEvader()], on_text=_ok)
     assert isinstance(res5.error, StopIteration)
     assert res5.final_chunk is None
+
+
+def test_load_format_schema_refuses_non_object(tmp_path):
+    """A JSON array, string, number or null parses but is not a
+    schema: the loader refuses with the immediate usage face, never
+    a deep provider-side shape error."""
+    from llmkit.cli_helpers.complete import load_format_schema
+
+    blob = tmp_path / "schema.json"
+    blob.write_text("[1, 2]", encoding="utf-8")
+    schema, err = load_format_schema(str(blob))
+    assert schema is None
+    assert "must hold a JSON object" in err
+
+
+def test_render_vectors_table_strict_pairing(tmp_path, capsys):
+    """The vectors renderer pairs strictly: a length mismatch raises
+    (the CLI edges pre-check with their own usage face; this pins the
+    renderer's own floor against a future silent truncation)."""
+    from llmkit.cli_helpers.output import render_vectors_table
+
+    import pytest
+
+    with pytest.raises(ValueError):
+        render_vectors_table(["a", "b"], [[0.1], [0.2], [0.3]])
+
+
+def test_provider_entry_lines_degrade_on_malformed_entry(monkeypatch):
+    """A malformed registry entry renders a placeholder line instead
+    of raising at the listing edge."""
+    from llmkit.cli_helpers import provider_listing
+
+    monkeypatch.setattr(
+        provider_listing, "list_providers",
+        lambda: [
+            {"key": "openai", "is_stub": False, "reason": None},
+            {"is_stub": True, "reason": None},  # missing 'key'
+        ],
+    )
+    lines = provider_listing.provider_entry_lines()
+    assert lines[0] == f"  {'openai':12s}  implemented"
+    assert lines[1] == "  <malformed registry entry>"
+
+
+def test_print_vectors_json_refuses_non_native_elements(capsys):
+    """The embed faces' default JSON print maps a non-JSON-native
+    vector element to the typed internal exit, never a traceback."""
+    from llmkit.cli_commands.run import _print_vectors_json
+    from llmkit.cli_helpers.cli_call import EXIT_INTERNAL_ERROR, EXIT_OK
+
+    assert _print_vectors_json([[1.0, 2.0]]) == EXIT_OK
+    assert _print_vectors_json([[object()]]) == EXIT_INTERNAL_ERROR
+    assert "cannot serialize vectors" in capsys.readouterr().err

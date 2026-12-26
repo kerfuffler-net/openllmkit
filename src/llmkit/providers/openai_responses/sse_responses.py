@@ -72,7 +72,14 @@ def _require_str(data: dict[str, Any], key: str, face: str,
 
 
 def _call_from_item(item: dict[str, Any], provider_key: str) -> ToolCall:
-    raw = "".join(item["parts"]) or "{}"
+    # The inline seed is PROVISIONAL: consumed only when no delta
+    # ever arrived (a gateway that inlines but never streams); any
+    # delta supersedes it, and the done face REPLACES both. A
+    # gateway that both inlines and streams therefore never
+    # double-emits the arguments.
+    parts = item["parts"]
+    inline = item.get("inline_args")
+    raw = "".join(parts) or (inline if isinstance(inline, str) else "") or "{}"
     try:
         arguments = json.loads(raw)
     except json.JSONDecodeError as e:
@@ -276,10 +283,12 @@ def _responses_stream_step(
                 provider_key, None,
                 "Responses wire: function_call_arguments.done names "
                 "an unknown item (malformed envelope)")
-        # The done face REPLACES the streamed deltas (the wire's
-        # authoritative full string): a regression to append would
-        # double the arguments.
+        # The done face REPLACES the streamed deltas AND the inline
+        # seed (the wire's authoritative full string -- including an
+        # empty replacement, which must not resurrect a seed): a
+        # regression to append would double the arguments.
         item["parts"] = [args_raw]
+        item["inline_args"] = None
     elif etype == "response.output_item.added":
         item = data.get("item")
         if not isinstance(item, dict):
@@ -301,15 +310,20 @@ def _responses_stream_step(
                 "call_id": call_id,
                 "name": name,
                 "parts": [],
+                "inline_args": None,
             }
-            # The added event can carry an inlined arguments face (a
-            # gateway can; the real wire sends ""): retain it so the
-            # tolerant flush never reports empty for streamed args.
+            # The added event can carry an inline arguments face (a
+            # gateway can; the real wire sends ""): retained as the
+            # PROVISIONAL seed -- consumed by _call_from_item only
+            # when no delta ever arrives, never appended beside the
+            # deltas (the done face still REPLACES both).
             inlined = item.get("arguments")
             if isinstance(inlined, str) and inlined:
-                state["in_flight"][key]["parts"] = [inlined]
-    elif etype in ("response.completed", "response.incomplete",
-                   "response.failed"):
+                state["in_flight"][key]["inline_args"] = inlined
+    elif etype in _TERMINAL_EVENTS:
+        # The dispatch reads the module's one home for the terminal
+        # set -- never a separately written literal (the constant
+        # stays load-bearing).
         resp = data.get("response")
         if not isinstance(resp, dict):
             if etype == "response.failed":

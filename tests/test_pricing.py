@@ -99,3 +99,79 @@ def test_coerce_pricing_rejects_non_numeric_rates():
     assert coerce_pricing("m", (3.0, 5.0, None)).cached_input_per_million is None
     with pytest.raises(LLMKitConfigurationError):
         coerce_pricing("m", (3.0, 5.0, "n"))
+
+
+def _tier(over: int) -> object:
+    from llmkit.pricing import PricingTier
+
+    return PricingTier(
+        over_prompt_tokens=over,
+        input_per_million=4.0,
+        output_per_million=8.0,
+    )
+
+
+def test_coerce_pricing_rejects_zero_threshold_tier():
+    """The cliff is strict: every non-empty prompt package exceeds
+    threshold 0, so a zero tier would re-price everything."""
+    from llmkit.pricing import ModelPricing
+
+    with pytest.raises(LLMKitConfigurationError, match="positive"):
+        coerce_pricing("m", ModelPricing(1.0, 2.0, tiers=(_tier(0),)))
+
+
+def test_compute_cost_refuses_unsorted_tiers():
+    """compute_cost is public and takes hand-constructed rows: the
+    last-matching-entry selection laws require the ascent, enforced
+    at this boundary too."""
+    from llmkit.errors import LLMKitRequestError
+    from llmkit.pricing import ModelPricing
+
+    pricing = ModelPricing(
+        input_per_million=1.0,
+        output_per_million=2.0,
+        tiers=(_tier(200_000), _tier(100_000)),
+    )
+    with pytest.raises(LLMKitRequestError, match="ascend strictly"):
+        compute_cost(pricing, {"input_tokens": 400_000, "output_tokens": 1})
+
+
+def test_compute_cost_refuses_unsorted_rate_steps():
+    from llmkit.errors import LLMKitRequestError
+    from llmkit.pricing import ModelPricing, PricingStep
+
+    pricing = ModelPricing(
+        input_per_million=1.0,
+        output_per_million=2.0,
+        rate_steps=(
+            PricingStep(effective_from="2026-06-01",
+                        input_per_million=2.0, output_per_million=3.0),
+            PricingStep(effective_from="2025-01-01",
+                        input_per_million=2.5, output_per_million=3.5),
+        ),
+    )
+    with pytest.raises(LLMKitRequestError, match="effective_from"):
+        compute_cost(pricing, {"input_tokens": 10, "output_tokens": 1})
+
+
+def test_pricing_shape_gates_are_one_home_for_both_doors():
+    # A hand-constructed row with a duplicated tier threshold
+    # refuses typed on BOTH doors: the shape gates are one home
+    # (each door wraps its own error class), so a one-sided edit
+    # can never bypass a gate on one door.
+    from llmkit.errors import LLMKitRequestError
+    from llmkit.pricing import PricingTier
+
+    row = ModelPricing(
+        input_per_million=1.0, output_per_million=2.0,
+        tiers=(
+            PricingTier(over_prompt_tokens=100_000,
+                        input_per_million=2.0, output_per_million=3.0),
+            PricingTier(over_prompt_tokens=100_000,
+                        input_per_million=2.5, output_per_million=3.5),
+        ),
+    )
+    with pytest.raises(LLMKitConfigurationError, match="ascend strictly"):
+        coerce_pricing("m", row)
+    with pytest.raises(LLMKitRequestError, match="ascend strictly"):
+        compute_cost(row, {"input_tokens": 400_000, "output_tokens": 1})

@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import argparse
 from dataclasses import dataclass, field
+from typing import Union
 
 
 @dataclass(frozen=True)
@@ -133,6 +134,7 @@ class SpeakOptions:
     volume: float | None = None
     sentence_pause_s: float | None = None
     comma_pause_s: float | None = None
+    voice: str | None = None
     out: str | None = None
     json: bool = False
     debug: bool = False
@@ -164,6 +166,24 @@ class BenchOptions:
     debug: bool = False
 
 
+# The typed options union: the command -> options row's return
+# face. Adding a subcommand stays a one-shot registration (its
+# parser row, its branch here, its cli.py handler row); the
+# conversion entry point returns one of these rows, never
+# ``object``.
+CliOptions = Union[
+    CompleteOptions,
+    ChatOptions,
+    EmbedOptions,
+    EmbedImagesOptions,
+    EstimateOptions,
+    TranscribeOptions,
+    SpeakOptions,
+    ModelsOptions,
+    BenchOptions,
+]
+
+
 def _config(args: argparse.Namespace) -> ProviderOptions:
     """The provider axes from the parsed namespace (the boundary read).
 
@@ -188,7 +208,7 @@ def _config(args: argparse.Namespace) -> ProviderOptions:
     )
 
 
-def options_for(args: argparse.Namespace) -> object | None:
+def options_for(args: argparse.Namespace) -> CliOptions | None:
     """The typed options object for the parsed subcommand.
 
     Returns ``None`` for the option-less commands (``version``,
@@ -271,6 +291,7 @@ def options_for(args: argparse.Namespace) -> object | None:
             volume=args.volume,
             sentence_pause_s=args.sentence_pause_s,
             comma_pause_s=args.comma_pause_s,
+            voice=args.voice,
             out=args.out,
             json=args.json,
             debug=args.debug,

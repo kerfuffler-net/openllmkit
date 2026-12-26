@@ -83,6 +83,9 @@ class ClientConfig:
     # When set, every model_data_files path must
     # resolve (symlinks and ".." followed) inside this directory.
     model_data_dir: str | None = None
+    # Containment by default: an absolute model_data_files path
+    # refuses without model_data_dir. False opts out (reads as given).
+    confine_model_data: bool = True
 
     # pricing must be a dict.
     @classmethod
@@ -124,6 +127,7 @@ class LLMClient(ClientMixin):
         max_message_bytes: int | None = _UNSET,
         max_stream_text: int | None = _UNSET,
         model_data_dir: str | None = _UNSET,
+        confine_model_data: bool | None = _UNSET,
         enforce_transport_audit: bool | None = _UNSET,
     ) -> None:
         # Merge: start from config (if provided), override with the

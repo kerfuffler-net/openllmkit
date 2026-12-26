@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 from typing import Any, ClassVar, Mapping
 
 from llmkit.errors import LLMKitRequestError
-from llmkit.messages import (
+from llmkit.wire_validation import (
     _json_payload_raises,
     _non_string_keys,  # the wire gates' one home
 )
@@ -521,7 +521,7 @@ class ChatResponse:
     raw: dict[str, Any] = field(default_factory=dict)
     model: str = ""
     provider: str = ""
-    usage: dict[str, Any] | None = None  # {"input_tokens": int, "output_tokens": int}
+    usage: dict[str, Any] | None = None  # CANONICAL_USAGE_KEYS: five keys, extended keys always present
     finish_reason: str | None = None
     # The model's deliberation
     # text, where the provider returns one -- honest None where
@@ -537,6 +537,26 @@ class ChatResponse:
     # finish_reason stays coarse on purpose -- the category/explanation
     # ride here, one seat on the shared contract.
     stop_details: dict[str, Any] | None = None
+    # Generated-media blocks (provider-native mime + bytes): text and
+    # media mix in one reply -- a music model returns its caption and
+    # its audio in one turn (Lyria's shape); an image model may return
+    # prose beside its bytes. An empty list means the turn carried no
+    # media; the field is honest presence, not a guess.
+    media: "list[MediaBlock]" = field(default_factory=list)
+
+
+@dataclass
+class MediaBlock:
+    """One generated-media block on the response face.
+
+    ``media_type`` is the MIME type exactly as the provider named it
+    (image/png, audio/mpeg, audio/L16;codec=pcm;rate=24000); ``data``
+    is the raw bytes. Callers write it out; the library never
+    re-encodes.
+    """
+
+    media_type: str
+    data: bytes
 
 
 @dataclass
@@ -549,7 +569,10 @@ class StreamChunk:
         full = "".join(chunk.text for chunk in stream)
 
     ``finish_reason`` is ``None`` for all but the final chunk. The
-    final chunk always has ``finish_reason`` set; some providers also
+    final chunk carries ``finish_reason`` when the stream reached its
+    natural end (or its terminator carried one); a truncated end and
+    a ``[DONE]`` whose frames never carried a reason arrive as
+    ``final=True`` with ``finish_reason=None``; some providers also
     set ``usage`` on the final chunk, each in its own stream
     protocol: Anthropic splits usage across ``message_start``/
     ``message_delta`` (no opt-in), OpenAI requires
@@ -567,20 +590,25 @@ class StreamChunk:
     on the ``message_stop`` final chunk). The caller never sees
     partial JSON. Default empty list.
 
-    ``truncated`` signals that the stream ended without a
-    natural termination event (no ``message_stop`` on Anthropic, no
-    ``done: true`` on Ollama, no ``[DONE]`` on OpenAI) -- usually
-    because of a network cut or a server-side stall. When ``True``,
-    any buffered tool calls the model committed to before the cut
-    are flushed on the same chunk so the caller can act on them;
-    ``finish_reason`` is left ``None`` to indicate the stream did
-    not reach its natural end. Default ``False``.
+    ``truncated`` marks the abnormal-cut face: the stream ended
+    without its natural termination event (no ``message_stop`` on
+    Anthropic, no ``done: true`` on Ollama, no ``[DONE]`` on OpenAI
+    -- usually a network cut or a server-side stall). When
+    ``True``, any buffered tool calls the model committed to before
+    the cut are flushed on the same chunk (each flushed call
+    carrying ``ToolCall.truncated=True`` when its parse tree may be
+    incomplete) so the caller can act on them; ``finish_reason`` is
+    always ``None`` on a ``truncated`` chunk -- the marker never
+    reads as a natural end (a length finish flushes its calls on a
+    normal terminal chunk, with the reason set). Default ``False``.
 
-    ``final`` marks the last chunk of the stream. All five providers
-    set ``final=True`` on their terminal chunk (OpenAI and vLLM on the
-    ``[DONE]`` terminator, Anthropic on ``message_stop``, Ollama on
-    ``done: true``, Gemini on its end marker), so a consumer can rely
-    on ``chunk.final`` as a uniform stream-end signal. The truncation
+    ``final`` marks the last chunk of the stream. Every provider riding
+    the shared streaming lifecycle sets ``final=True`` on its terminal
+    chunk (OpenAI and vLLM on the ``[DONE]`` terminator,
+    openai-responses on ``response.completed`` / ``response.incomplete``,
+    Anthropic on ``message_stop``, Ollama on ``done: true``, Gemini on
+    its end marker), so a consumer can rely on ``chunk.final`` as a
+    uniform stream-end signal. The truncation
     marker chunk (see ``truncated``)
     also sets ``final=True`` for ALL providers: a
     truncation is a stream-end condition, so a consumer inspecting
@@ -625,7 +653,9 @@ class TranscriptionResult:
     used -- the forced/default language, or the detected one when
     auto-detection ran; ``None`` only if the model entry declared no
     default and detection is impossible. ``duration`` is the audio's
-    duration in seconds (decoded input, not wall-clock). ``note`` is
+    duration in seconds (decoded input, not wall-clock), or ``None``
+    when the wire carries no duration face (an honest unknown -- never
+    a fabricated zero). ``note`` is
     None on a full decode; when a chunk cannot decode the result
     degrades (text carries the chunks decoded so far) and the note
     names the failed chunk + reason.
@@ -633,8 +663,13 @@ class TranscriptionResult:
 
     text: str = ""
     language: str | None = None
-    duration: float = 0.0
+    duration: float | None = None
     note: str | None = None
+    # The networked transcribers' faces (model, per-call usage); the
+    # onnx rows construct without them and stay honest at the
+    # defaults.
+    model: str = ""
+    usage: dict[str, Any] | None = None
 
 
 @dataclass
@@ -667,6 +702,7 @@ from llmkit.types_schema import (
 __all__ = [
     "CANONICAL_USAGE_KEYS",
     "ChatResponse",
+    "MediaBlock",
     "PingResult",
     "ReasoningInfo",
     "ResponseSchema",

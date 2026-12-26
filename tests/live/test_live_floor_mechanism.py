@@ -1,4 +1,4 @@
-"""Live floor-mechanism cases for the min-output floor arc (@r6204; specs 050/116).
+"""Live floor-mechanism cases for the min-output floor (specs 050/116).
 
 The Responses wire lifts an ask below its documented floor (16) and warns; an
 at/above ask rides verbatim; the chat wire reads no floor. Assertions are on

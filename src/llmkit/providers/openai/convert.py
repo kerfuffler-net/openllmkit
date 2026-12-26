@@ -172,12 +172,12 @@ def _format_schema_to_response_format(
 # they're passing a param OpenAI doesn't accept.
 _OPENAI_SAMPLING_PARAMS: frozenset[str] = frozenset({"temperature", "top_p"})
 
-# Reasoning-model prefix set (models requiring max_completion_tokens
-# instead of max_tokens; they reject the legacy name with a 400).
-# Data-driven — lives in data/openai_models.json under
-# "prefixes.reasoning"; loaded through the shared per-provider lookup
-# singleton, cached here only as the confirmed frozenset outcome,
-# no import-time file I/O.
+# Reasoning-model classification (models requiring
+# max_completion_tokens instead of max_tokens; they reject the
+# legacy name with a 400): resolved from the model catalog's
+# reasoning_model row field through model_resolve -- never a
+# code-baked model list or a name-keyed data block (the shared
+# per-provider lookup singleton resolves it, no import-time file I/O).
 def _default_max_tokens(model: str, profile: ProtocolProfile = OPENAI_PROFILE) -> int:
     """The default output-token cap for *model* (bundle > calculated > fallthrough).
 
@@ -367,7 +367,7 @@ def _validate_options(
     acomplete_stream.  Encapsulates:
     - Forwarding sampling params (temperature, top_p) and max_tokens.
     - Passing through stream_options when ``allow_stream_options`` is True.
-    - Raising LLMKitConfigurationError for unsupported keys (with a
+    - Raising LLMKitRequestError for unsupported keys (with a
       helpful top_k hint).
     - Using max_completion_tokens instead of max_tokens for reasoning models.
     """

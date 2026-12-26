@@ -66,7 +66,7 @@ def exit_policy(records: list[BenchRecord]) -> int:
     """The exit policy: 0 when every call answered,
     EXIT_PROVIDER_ERROR when any cell failed. Failures stay data in
     the report; CI reads the exit code."""
-    failed = sum(1 for r in records if r.outcome is BenchOutcome.ERROR)
+    failed = sum(1 for r in records if r.outcome == BenchOutcome.ERROR)
     if failed:
         print(
             f"bench: {failed} of {len(records)} call(s) failed "
@@ -113,7 +113,7 @@ def _aggregate(cells: list[BenchRecord], client: Any = None, prices: dict[str, A
     pricing row counts as unpriced -- a SILENT provider (usage=None)
     does not. cost stays the honest sum of what was actually
     priced, never a guessed zero."""
-    answered = [r for r in cells if r.outcome is BenchOutcome.ANSWERED]
+    answered = [r for r in cells if r.outcome == BenchOutcome.ANSWERED]
     lat = [r.latency_s for r in answered if r.latency_s is not None]
     ttft = [r.ttft_s for r in answered if r.ttft_s is not None]
 
@@ -289,16 +289,16 @@ def _print_human(report: dict[str, Any]) -> None:
     )
     print(hdr, file=out)
     for key, agg in report["cells"].items():
-        # rsplit: the prompt index is the LAST separator in the built
-        # key, so a model id carrying a literal "|" keeps its name.
-        model, prompt_index = key.rsplit("|", 1)
+        # The cell key rides its typed (model, prompt_index) tuple;
+        # the JSON face serialized it as a list (no string re-parse).
+        model, prompt_index = key[0], key[1]
         cache = agg["cache_hit_ratio"]
         cache_s = f"{cache:.0%}" if cache is not None else "-"
         answered = agg["runs"] - agg["failures"]
         fully_unpriced = answered > 0 and agg["unpriced_calls"] == answered
         cost_s = "-" if fully_unpriced else f"{agg['cost_usd']:>10.4f}"
         print(
-            f"  {model[:32]:32s} {prompt_index:>6s} "
+            f"  {model[:32]:32s} {prompt_index:>6d} "
             f"{_fmt_stats(agg['latency_s']):>22s} "
             f"{_fmt_stats(agg['end_to_end_tokens_per_s'], ''):>16s} "
             f"{_fmt_stats(agg['ttft_s']):>16s} "

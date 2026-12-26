@@ -35,20 +35,20 @@ from llmkit import LLMKIT_EMBED_MODEL, LLMKIT_MODEL
 PROVIDER_FLAGS: tuple[tuple[str, str, str, str, str], ...] = (
     (
         "ollama_base_url", "--ollama-base-url", "ollama", "base_url",
-        "Ollama base URL. Sets OLLAMA_BASE_URL; the provider "
+        "Ollama base URL. Overrides OLLAMA_BASE_URL for this invocation; the provider "
         "also reads OLLAMA_BASE_URL from the environment if this "
         "flag is unset. Default: http://localhost:11434.",
     ),
     (
         "anthropic_base_url", "--anthropic-base-url", "anthropic",
         "base_url",
-        "Anthropic API base URL. Sets ANTHROPIC_BASE_URL; the "
+        "Anthropic API base URL. Overrides ANTHROPIC_BASE_URL for this invocation; the "
         "provider also reads ANTHROPIC_BASE_URL from the environment "
         "if this flag is unset. Default: https://api.anthropic.com.",
     ),
     (
         "openai_base_url", "--openai-base-url", "openai", "base_url",
-        "OpenAI API base URL. Sets OPENAI_BASE_URL; the provider "
+        "OpenAI API base URL. Overrides OPENAI_BASE_URL for this invocation; the provider "
         "also reads OPENAI_BASE_URL from the environment if this "
         "flag is unset. Default: https://api.openai.com.",
     ),
@@ -60,7 +60,7 @@ PROVIDER_FLAGS: tuple[tuple[str, str, str, str, str], ...] = (
     ),
     (
         "gemini_base_url", "--gemini-base-url", "gemini", "base_url",
-        "Gemini API base URL. Sets GEMINI_BASE_URL; the provider "
+        "Gemini API base URL. Overrides GEMINI_BASE_URL for this invocation; the provider "
         "also reads GEMINI_BASE_URL from the environment if this "
         "flag is unset. Default: "
         "https://generativelanguage.googleapis.com.",
@@ -68,7 +68,7 @@ PROVIDER_FLAGS: tuple[tuple[str, str, str, str, str], ...] = (
     (
         "vllm_base_url", "--vllm-base-url", "vllm", "base_url",
         "vLLM server base URL (OpenAI-compatible wire, spec 112). "
-        "Sets VLLM_BASE_URL; the provider also reads VLLM_BASE_URL "
+        "Overrides VLLM_BASE_URL for this invocation; the provider also reads VLLM_BASE_URL "
         "from the environment if this flag is unset. NO default: "
         "vLLM has no canonical endpoint (e.g. http://host:8001).",
     ),
@@ -106,7 +106,7 @@ def add_provider_flags(
     if include_model:
         parser.add_argument(
             "--model", dest=model_dest, default=None,
-            help="provider/model string. Sets %(env)s; also reads "
+            help="provider/model string. Overrides %(env)s for this invocation; also reads "
                  "%(env)s from the environment if this flag is unset. "
                  "Examples: ollama/llava, anthropic/claude-sonnet-4-20250514, "
                  "openai/gpt-4o." % {"env": model_env},
@@ -136,11 +136,15 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--log-level", default="error",
         choices=["debug", "info", "warning", "error"],
-        help="Log level for llmkit's internal logging. Default: error.",
+        help="Log level for llmkit's internal logging. Default: error. "
+        "Must precede the subcommand (top-level flag: "
+        "llmkit --log-level info complete ...).",
     )
     parser.add_argument(
         "--debug", action="store_true",
-        help="Print full Python tracebacks on error. Default: off.",
+        help="Print full Python tracebacks on error. Default: off. "
+        "Must precede the subcommand (top-level flag: "
+        "llmkit --debug complete ...).",
     )
     parser.add_argument(
         "-V", "--version", action="store_true",
@@ -409,6 +413,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_sp.add_argument(
         "--volume", type=float, default=None,
         help="Loudness multiplier (1.0 = native).",
+    )
+    p_sp.add_argument(
+        "--voice", default=None,
+        help="Voice name for providers with a selectable voice face "
+        "(e.g. Kore on the gemini TTS models); the local onnx "
+        "engine reads the voice from the model id and refuses "
+        "a --voice value typed.",
     )
     p_sp.add_argument(
         "--sentence-pause", dest="sentence_pause_s", type=float,

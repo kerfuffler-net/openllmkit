@@ -59,7 +59,7 @@ from llmkit.errors import LLMKitConfigurationError, LLMKitRequestError
 from llmkit.messages import TextBlock, ToolResultBlock, ToolUseBlock, validate_messages
 from llmkit.model_info_parse import PREFIX_BOUNDARY_CHARS
 from llmkit.types import Tool
-from llmkit import learning as _learning
+import llmkit.learning as _learning
 
 # Long digit runs compress to digit_chunk-sized tokens; precompiled once
 # (the estimate hot path re-writes every mechanical pass).

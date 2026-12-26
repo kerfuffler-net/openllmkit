@@ -22,7 +22,8 @@ the real acceptance criterion):
 6. log10(clip(x, 1e-10)); max(x, x.max()-8); (x+4)/4; float32
 
 The public surface is intentionally small: :func:`log_mel` (full audio
--> mel, padded like the reference for chunked decoding) and
+-> mel, padded like the reference for chunked decoding -- streamed in
+bounded STFT blocks, block-invariant numerics) and
 :func:`log_mel_segment` (raw frames, no right pad) plus
 :func:`pad_or_trim_frames` (frames axis, the reference's shape contract).
 
@@ -99,28 +100,17 @@ def log_mel_segment(
 
     Returns ``[n_mels, T]`` float32 where T = frames(audio). This is
     the per-chunk transform: the caller slices/pads frames between
-    chunks (see :func:`log_mel`, :func:`pad_or_trim`)."""
-    try:
-        from scipy.signal import get_window  # noqa: PLC0415
-    except ImportError as e:  # pragma: no cover -- depends on install
-        raise LLMKitConfigurationError(_DEP_HINT) from e
-
+    chunks (see :func:`log_mel`, :func:`pad_or_trim`). Streamed in
+    bounded STFT blocks (the pre-streaming whole-matrix build lives
+    as the parity oracle at ``tests/_whisper_mel_reference.py``; the
+    values agree to float64 summation-order precision, ~1e-15).
+    """
     x = np.asarray(audio, dtype=np.float32).ravel()
     pad = n_fft // 2
     # center=True with REFLECT padding (see module docstring)
-    x = np.pad(x, (pad, pad), mode="reflect")
-    n = 1 + (len(x) - n_fft) // hop_length
-    idx = np.arange(n_fft)[None, :] + (np.arange(n) * hop_length)[:, None]
-    frames = x[idx].astype(np.float32)
-    window = get_window("hann", n_fft, fftbins=False).astype(np.float32)
-    spec = np.fft.rfft(frames * window, n=n_fft, axis=1)
-    mag = (np.abs(spec) ** 2).T  # [freq bins, time frames]
-    mag = mag[:, :-1]  # drop the LAST TIME frame (stft[..., :-1])
-    mel = _mel_fb(n_mels) @ mag
-    log_spec = np.log10(np.clip(mel, 1e-10, None))
-    log_spec = np.maximum(log_spec, log_spec.max() - 8.0)
-    out = np.asarray(((log_spec + 4.0) / 4.0), dtype=np.float32)
-    return out
+    xp = np.pad(x, (pad, pad), mode="reflect")
+    return _log_mel_center_padded(
+        xp, n_mels=n_mels, n_fft=n_fft, hop_length=hop_length)
 
 
 def pad_or_trim_frames(mel: np.ndarray, length: int) -> np.ndarray:
@@ -134,6 +124,70 @@ def pad_or_trim_frames(mel: np.ndarray, length: int) -> np.ndarray:
     return mel
 
 
+#: Frames per streamed STFT block: the block's frames matrix and
+#: spectrum stay small no matter how long the audio runs. Block results
+#: are row-independent, so the block size cannot change the numbers
+#: (the parity pin enforces that bit for bit).
+_STFT_BLOCK_FRAMES = 4096
+
+
+def _log_mel_center_padded(
+    xp: np.ndarray, *, n_mels: int, n_fft: int, hop_length: int,
+    _stft_block_frames: "int | None" = None,
+) -> np.ndarray:
+    """Log-mel over ALREADY center-padded samples (float32, 1-D,
+    reflect-padded ``n_fft // 2`` each side), streamed.
+
+    The frames ride a sliding view (no index matrix, no frames
+    copy); the STFT + mel projection run in bounded blocks into the
+    ``[n_mels, T]`` accumulator while the log-normalization max is
+    tracked; the global log/clamp/normalize applies in a second
+    pass. Numerics: the projection's only summation axis is the
+    fixed freq-bin extent, identical for every element in every
+    block, so block boundaries cannot drift values. The pre-streaming
+    whole-matrix build groups the same sums by matrix shape, so it
+    differs by a float64 summation-order effect (~1e-15; the parity
+    pins carry both faces against the preserved oracle).
+    """
+    try:
+        from scipy.signal import get_window  # noqa: PLC0415
+    except ImportError as e:  # pragma: no cover -- depends on install
+        raise LLMKitConfigurationError(_DEP_HINT) from e
+
+    xp = np.asarray(xp, dtype=np.float32)
+    n = 1 + (len(xp) - n_fft) // hop_length
+    if n - 1 < 1:
+        raise ValueError(
+            f"audio too short to produce any mel frame (the last STFT "
+            f"frame is dropped): {len(xp)} padded samples at "
+            f"n_fft={n_fft}, hop={hop_length}")
+    frames = np.lib.stride_tricks.sliding_window_view(
+        xp, n_fft)[::hop_length][:n]
+    window = get_window("hann", n_fft, fftbins=False).astype(np.float32)
+    block_frames = _stft_block_frames or _STFT_BLOCK_FRAMES
+    if block_frames < 1:
+        raise ValueError(
+            f"STFT block size must be >= 1, got {block_frames}")
+    mel = np.empty((n_mels, n), dtype=np.float64)
+    for start in range(0, n, block_frames):
+        stop = min(start + block_frames, n)
+        spec = np.fft.rfft(frames[start:stop] * window, axis=1)
+        mel[:, start:stop] = np.einsum(
+            "mf,tf->mt", _mel_fb(n_mels), (np.abs(spec) ** 2),
+            optimize=False)
+    # Clip and log10 are monotone, so the normalization max is the
+    # log of the clipped accumulator max -- read over the KEPT
+    # columns (the dropped last time frame never feeds the output).
+    peak = float(np.log10(np.clip(mel[:, :-1].max(), 1e-10, None)))
+    out = np.empty((n_mels, n - 1), dtype=np.float32)
+    for start in range(0, n - 1, block_frames):
+        stop = min(start + block_frames, n - 1)
+        log_spec = np.log10(np.clip(mel[:, start:stop], 1e-10, None))
+        log_spec = np.maximum(log_spec, peak - 8.0)
+        out[:, start:stop] = (log_spec + 4.0) / 4.0
+    return out
+
+
 def log_mel(
     audio: np.ndarray,
     *,
@@ -142,7 +196,9 @@ def log_mel(
     hop_length: int,
     chunk_frames: int,
 ) -> np.ndarray:
-    """Full-audio mel with the reference's exact right padding.
+    """Full-audio mel with the reference's exact right padding,
+    streamed (the pre-streaming whole-matrix build lives as the
+    parity oracle at ``tests/_whisper_mel_reference.py``).
 
     The reference computes ``log_mel_spectrogram(audio, padding=
     N_SAMPLES)`` -- i.e. it ALWAYS appends exactly one chunk's worth
@@ -155,5 +211,4 @@ def log_mel(
     """
     x = np.asarray(audio, dtype=np.float32).ravel()
     x = np.pad(x, (0, chunk_frames * hop_length))
-    # log_mel_segment re-pads center; frames from the RIGHT-zero-padded x
     return log_mel_segment(x, n_mels=n_mels, n_fft=n_fft, hop_length=hop_length)

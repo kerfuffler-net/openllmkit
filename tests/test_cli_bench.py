@@ -19,6 +19,7 @@ from llmkit.errors import LLMKitConfigurationError
 from llmkit.cli_helpers.cli_call import (
     EXIT_INTERNAL_ERROR,
     EXIT_PROVIDER_ERROR,
+    EXIT_USAGE_ERROR,
 )
 from llmkit.model_info import ModelPricing
 from llmkit.cli_bench import (
@@ -415,6 +416,33 @@ def test_cmd_bench_unexpected_error_uses_the_mapped_bucket(capsys):
     assert "RuntimeError" in out.err
 
 
+def test_cmd_bench_parallel_without_untracked_builder_refuses(capsys):
+    # A parallel run whose worker clients ride the tracked builder is
+    # the process-exit double-close face: the door refuses typed
+    # (the usage bucket). The CLI passes the untracked builder, so
+    # production never rides this face.
+    def _builder(cfg):
+        return _mock_client()
+
+    rc = cmd_bench(_args(parallel=2), _builder)
+    out = capsys.readouterr()
+    assert rc == EXIT_USAGE_ERROR
+    assert "untracked_builder" in out.err
+
+
+def test_cmd_bench_parallel_with_untracked_builder_runs(capsys):
+    # The production wiring (cli.py passes build_client_untracked):
+    # a parallel run with the untracked builder present runs clean --
+    # the door refusal owns only its absent face.
+    def _builder(cfg):
+        return _mock_client()
+
+    rc = cmd_bench(
+        _args(models=["mock/helmsman"], runs=1, parallel=2), _builder,
+        untracked_builder=_builder)
+    assert rc == 0
+
+
 def test_bench_huge_parallel_clamps_to_bounded_pool(capsys, monkeypatch):
     """A wide --parallel x model list still runs: the pool clamps to
     a bounded worker count instead of spawning ring-size threads."""
@@ -429,9 +457,8 @@ def test_bench_huge_parallel_clamps_to_bounded_pool(capsys, monkeypatch):
             return real_executor(*a, **kw)
 
     monkeypatch.setattr(bench_runs_mod, "ThreadPoolExecutor", _RecordingPool)
-    client = _mock_client()
     args = _args(models=["mock/helmsman", "mock/helmsman"], runs=1, parallel=50, json=True)
-    rc = run_bench(args, client)
+    rc = run_bench(args, _mock_client(), client_factory=_mock_client)
     assert rc == 0
     report = json.loads(capsys.readouterr().out)
     assert len(report["records"]) == 2

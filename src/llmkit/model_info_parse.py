@@ -31,13 +31,20 @@ CAPABILITY_FIELDS: tuple[str, ...] = (
     "vision",              # image input
     "embedding",           # produces embeddings
     "embed_images",        # local image embeddings (onnx provider, spec 106)
-    "transcription",       # audio -> text (onnx provider, spec 106 v2)
+    "transcription",       # audio -> text (onnx provider, spec 106 v2;
+                           #   ONNX's original spelling -- the CLI grades
+                           #   it beside audio_transcribe)
     "tool_use",            # function / tool calling
     "thinking",            # extended thinking / reasoning
     "code_execution",      # can run code
     "structured_output",   # JSON-mode / schema-constrained output
-    "audio",               # audio input/output
+    "audio_transcribe",    # audio input -> text (the transcribe door)
+    "audio_speak",         # audio output (the speak/synthesis door)
     "pdf",                 # PDF input
+    "image_output",        # generated-image bytes on the response face (spec 117)
+    "image_edit",          # reference-image-constrained generation (the edit face)
+    "audio_output",        # generated-audio bytes (the generate_audio door;
+                           #   voice synthesis stays the audio_speak row)
 )
 
 
@@ -293,9 +300,10 @@ class ModelInfo:
     max_output_tokens: int | None = None
     # The library's chosen default output-token cap
     # for this model, distinct from the model's hard output cap. Read from
-    # the bundled JSON ``default_max_tokens``; ``None`` means "the JSON has
-    # no value" (unknown model or old data), and each provider decides
-    # its own fallback (OpenAI: send nothing; Anthropic: 8192).
+    # the bundled JSON ``default_max_tokens``; ``None`` means the row does
+    # not carry one. Providers never pick per-provider fallbacks: the
+    # output cap is computed in ONE place (llmkit.output_cap, spec 050)
+    # from the resolved row, and every provider ships a cap.
     default_max_tokens: int | None = None
     capabilities: dict[str, bool] = field(default_factory=dict)
     pricing: ModelPricing | None = None

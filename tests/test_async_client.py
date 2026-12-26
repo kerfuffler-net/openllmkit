@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import threading
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -110,6 +111,46 @@ class TestAsyncLLMClientConstruction:
     def test_has_async_lock(self, mock_config):
         client = AsyncLLMClient(config=mock_config)
         assert isinstance(client._async_lock, asyncio.Lock)
+
+    def test_async_lock_resolves_per_loop(self, mock_config):
+        # The cross-loop face: one Lock shared by two concurrent loops
+        # fails the second. Each running loop resolves its OWN lock
+        # (the test proves two loops get two distinct locks, and each
+        # is stable within its loop); the no-loop read is a stable
+        # placeholder.
+        client = AsyncLLMClient(config=mock_config)
+        placeholder = client._async_lock
+        assert client._async_lock is placeholder  # stable, no loop running
+
+        boxes: list[dict] = [{}]
+        box_b: dict = {}
+
+        def grab_a():
+            async def inner():
+                first = client._async_lock
+                # Stable within this loop:
+                assert client._async_lock is first
+                boxes[0]["lock"] = first
+            asyncio.run(inner())
+
+        def grab_b():
+            async def inner():
+                box_b["lock"] = client._async_lock
+            asyncio.run(inner())
+
+        ta = threading.Thread(target=grab_a)
+        tb = threading.Thread(target=grab_b)
+        ta.start()
+        ta.join(timeout=5)
+        assert not ta.is_alive()
+        tb.start()
+        tb.join(timeout=5)
+        assert not tb.is_alive()
+        lock_a = boxes[0]["lock"]
+        lock_b = box_b["lock"]
+        assert lock_a is not lock_b  # two loops, two locks
+        assert lock_a is not placeholder  # in-loop locks are real
+        assert lock_b is not placeholder
 
 
 # -- acomplete ------------------------------------------------------

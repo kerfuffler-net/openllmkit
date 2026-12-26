@@ -49,7 +49,7 @@ class ProviderCapabilities:
     supports_model_list: bool = False
     # the transport can RETURN reasoning text
     # (anthropic/gemini: yes; openai chat completions: no --
-    # a future Responses-API transport flips it).
+    # openai-responses rides the Responses wire, which returns it).
     # include_reasoning=True on a False provider DEGRADES
     # honestly (the effort rides; the response names it),
     # never refuses

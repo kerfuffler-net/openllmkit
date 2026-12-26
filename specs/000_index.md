@@ -78,8 +78,17 @@ surface, the 2xx range is the CLI surface.
 - [112 -- vLLM Provider](112_vllm_provider.md) -- the OpenAI-wire
   subclass: vLLM's own provider identity, serving-truth discovery,
   env pair, fail-closed throughout
+- [113 -- Ollama Provider](113_ollama_provider.md)
+  -- the local-native wire: NDJSON streams, the cloud gate family,
+  the /api/show fan-out, exact_tokens' server probe
+- [115 -- OpenAI Provider](115_openai_provider.md)
+  -- the Chat-Completions wire: payload law, tool calling, the
+  reasoning degrade, streaming; the family base 116 rides
 - [116 -- OpenAI Responses Provider](116_openai_responses_provider.md)
   -- the Responses-wire provider
+- [117 -- Media Generation](117_media_generation.md) -- MediaBlock on
+  the response face, AudioBlock on the input face, the
+  generate_image intent
 
 ## CLI
 

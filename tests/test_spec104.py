@@ -70,7 +70,7 @@ class TestExtendedUsage:
         assert resp.usage["cache_creation_input_tokens"] is None
 
     def test_gemini_usage_folds_thoughts_into_reasoning_tokens(self):
-        """D1: Gemini output_tokens = candidates + thoughts; reasoning_tokens = thoughts."""
+        """Gemini output_tokens = candidates + thoughts; reasoning_tokens = thoughts."""
         from llmkit.providers.gemini.parse import _parse_response as _parse_gemini_response
 
         data = {

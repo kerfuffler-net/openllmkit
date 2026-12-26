@@ -47,7 +47,6 @@ from llmkit.errors import (
 
 from llmkit.provider import LLMProvider
 from llmkit.capabilities import ProviderCapabilities
-from llmkit.security import _refuse_cleartext
 from llmkit.types import ChatResponse, StreamChunk
 from llmkit.constants import OPENAI_API_KEY, OPENAI_BASE_URL
 from llmkit.stream_pump import aiter_sse_lines, iter_sse_lines
@@ -133,7 +132,8 @@ class OpenAIProvider(LLMProvider):
             resp.raw["degraded_reasoning"] = note
         return resp
 
-    def _noted_final(self, chunk: Any, note: "str | None") -> Any:
+    def _noted_final(self, chunk: "StreamChunk | None",
+                     note: "str | None") -> "StreamChunk | None":
         """The streams' face: the note rides the final chunk's
         raw (None chunk = nothing to stamp)."""
         if note and chunk is not None:
@@ -142,6 +142,50 @@ class OpenAIProvider(LLMProvider):
         return chunk
 
 
+
+    # -- family hook seams ---------------------------------------------
+
+    # The hook law: the four chat faces are the FAMILY's -- the base's
+    # bodies are their only homes. An OpenAI-compatible subclass
+    # specializes the wire identity by overriding these seams, never
+    # by copying a chat body (the body-copy is the drift trap).
+
+    def _chat_callables(self) -> tuple[Any, Any]:
+        """The template callables for the chat faces:
+        (payload builder, response parser)."""
+        return (_build_complete_payload, _openai_response_to_chat)
+
+    def _reasoning_face(self, request: "CompletionRequest") -> Any:
+        """The pre-face, computed before the wire call: the base
+        computes the degrade note; a text-carrying subclass may run
+        its per-model guard instead and return its own handle."""
+        return self._degraded_reasoning_note(request)
+
+    def _chat_response_post_face(
+        self, resp: ChatResponse, request: "CompletionRequest",
+        handle: Any) -> ChatResponse:
+        """The response post-face: a truthy handle stamps the note
+        under the shared raw key; None rides through."""
+        return self._with_reasoning_note(resp, handle)
+
+    def _chunk_final_face(
+        self, chunk: "StreamChunk | None", request: "CompletionRequest",
+        handle: Any) -> "StreamChunk | None":
+        """The final-chunk post-face, the stream twins' one home:
+        a truthy handle stamps the note onto the final chunk."""
+        return self._noted_final(chunk, handle)
+
+    def _stream_prepare_kwargs(
+        self, request: "CompletionRequest", handle: Any,
+    ) -> dict[str, Any]:
+        """Extra kwargs for the shared stream prepare."""
+        return {}
+
+    def _stream_step_kwargs(
+        self, request: "CompletionRequest", handle: Any,
+    ) -> dict[str, Any]:
+        """Extra kwargs for the stream step."""
+        return {}
 
     def __init__(
         self,
@@ -156,12 +200,8 @@ class OpenAIProvider(LLMProvider):
         **_unused: Any,
     ) -> None:
         # Reject unknown kwargs so typos fail at construction
-        # rather than at first call. See LLMProvider docstring.
-        if _unused:
-            raise TypeError(
-                f"OpenAIProvider got unexpected keyword argument(s): "
-                f"{', '.join(sorted(_unused))}"
-            )
+        # rather than at first call. See LLMProvider._reject_unknown_kwargs.
+        self._reject_unknown_kwargs(_unused)
         super().__init__(
             timeout=timeout,
             stream_timeout=stream_timeout,
@@ -179,10 +219,6 @@ class OpenAIProvider(LLMProvider):
         )
         self.api_key = resolved_key
         self.base_url = resolved_base.rstrip("/")
-        _refuse_cleartext(
-            self.base_url, self.api_key,
-            allow_insecure_http=allow_insecure_http,
-        )
         self.allow_insecure_http = allow_insecure_http
         self.organization = organization
         # Validate-then-allocate (see gemini.py).
@@ -214,13 +250,14 @@ class OpenAIProvider(LLMProvider):
         reasoning = request.reasoning
         output_cap = request.output_cap
         model_info = request.model_info
-        note = self._degraded_reasoning_note(request)
+        handle = self._reasoning_face(request)
+        build_payload, parse_response = self._chat_callables()
         resp = self._do_complete(
             model, messages,
             url=f"{self.base_url}/v1/chat/completions",
             headers=self._headers(),
-            build_payload=_build_complete_payload,
-            parse_response=_openai_response_to_chat,
+            build_payload=build_payload,
+            parse_response=parse_response,
             options=options,
             format_schema=format_schema,
             tools=tools,
@@ -231,7 +268,7 @@ class OpenAIProvider(LLMProvider):
             output_cap=output_cap,
             model_info=model_info,
         )
-        return self._with_reasoning_note(resp, note)
+        return self._chat_response_post_face(resp, request, handle)
 
     def complete_stream(self, request: "CompletionRequest") -> Generator[StreamChunk, None, None]:
         """Stream chat completion from OpenAI.
@@ -269,7 +306,7 @@ class OpenAIProvider(LLMProvider):
         reasoning = request.reasoning
         output_cap = request.output_cap
         model_info = request.model_info
-        note = self._degraded_reasoning_note(request)
+        handle = self._reasoning_face(request)
         # Shared preflight: message validation, the deferred
         # partialjson import, payload build, URL, and stream-state init
         # live in :func:`_openai_stream_prepare`, shared with
@@ -281,12 +318,14 @@ class OpenAIProvider(LLMProvider):
             self.provider_key, self.base_url,
             model, messages,
             method="complete_stream",
+            **self._stream_prepare_kwargs(request, handle),
             options=options, format_schema=format_schema,
             tools=tools, tool_choice=tool_choice,
             seed=seed, stop=stop, reasoning=reasoning,
             output_cap=output_cap,
             model_info=model_info,
         )
+        step_kwargs = self._stream_step_kwargs(request, handle)
         yield from stream_template(
             provider_key=self.provider_key,
             method="complete_stream",
@@ -304,12 +343,13 @@ class OpenAIProvider(LLMProvider):
                     state=state,
                     partialjson_module=partialjson,
                     provider_key=self.provider_key,
+                    **step_kwargs,
                 ),
                 stop_after=lambda: state["lifecycle"].clean_exit,
                 lifecycle=state["lifecycle"],
-                final_chunk_fn=lambda: self._noted_final(
+                final_chunk_fn=lambda: self._chunk_final_face(
                     _openai_stream_final(state, partialjson),
-                    note),
+                    request, handle),
             ),
         )
     # -- embed ----------------------------------------------------------
@@ -342,13 +382,14 @@ class OpenAIProvider(LLMProvider):
         reasoning = request.reasoning
         output_cap = request.output_cap
         model_info = request.model_info
-        note = self._degraded_reasoning_note(request)
+        handle = self._reasoning_face(request)
+        build_payload, parse_response = self._chat_callables()
         resp = await self._do_acomplete(
             model, messages,
             url=f"{self.base_url}/v1/chat/completions",
             headers=self._headers(),
-            build_payload=_build_complete_payload,
-            parse_response=_openai_response_to_chat,
+            build_payload=build_payload,
+            parse_response=parse_response,
             options=options,
             format_schema=format_schema,
             tools=tools,
@@ -359,7 +400,7 @@ class OpenAIProvider(LLMProvider):
             output_cap=output_cap,
             model_info=model_info,
         )
-        return self._with_reasoning_note(resp, note)
+        return self._chat_response_post_face(resp, request, handle)
 
     # -- acomplete_stream ------------------------------------------
 
@@ -380,19 +421,21 @@ class OpenAIProvider(LLMProvider):
         reasoning = request.reasoning
         output_cap = request.output_cap
         model_info = request.model_info
-        note = self._degraded_reasoning_note(request)
+        handle = self._reasoning_face(request)
         # Shared preflight, then the shared stream
         # skeleton with the async hooks.
         (partialjson, payload, url, state) = _openai_stream_prepare(
             self.provider_key, self.base_url,
             model, messages,
             method="acomplete_stream",
+            **self._stream_prepare_kwargs(request, handle),
             options=options, format_schema=format_schema,
             tools=tools, tool_choice=tool_choice,
             seed=seed, stop=stop, reasoning=reasoning,
             output_cap=output_cap,
             model_info=model_info,
         )
+        step_kwargs = self._stream_step_kwargs(request, handle)
         async for chunk in astream_template(
             provider_key=self.provider_key,
             method="acomplete_stream",
@@ -410,12 +453,13 @@ class OpenAIProvider(LLMProvider):
                     state=state,
                     partialjson_module=partialjson,
                     provider_key=self.provider_key,
+                    **step_kwargs,
                 ),
                 stop_after=lambda: state["lifecycle"].clean_exit,
                 lifecycle=state["lifecycle"],
-                final_chunk_fn=lambda: self._noted_final(
+                final_chunk_fn=lambda: self._chunk_final_face(
                     _openai_stream_final(state, partialjson),
-                    note),
+                    request, handle),
             ),
         ):
             yield chunk

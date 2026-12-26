@@ -1,6 +1,6 @@
 """The catalog era freeze: MappingProxyType payloads at commit.
 
-The H23 cure: the cached era's dict payloads are read-only
+The cached era's dict payloads are read-only
 process-wide -- a would-be in-place writer gets TypeError instead
 of silently editing an era another consumer is reading. Rows hand
 out only through the accessor-level private copies.
@@ -78,7 +78,7 @@ def test_rows_are_private_copies_independent_per_consumer(lookup):
     b = lookup.lookup("gpt-x")
     assert a is not b
     # A caller-side mutation must not leak into another consumer's
-    # row (the H23 isolation law) nor into the cached era itself.
+    # row (the isolation law) nor into the cached era itself.
     a.source = "caller-ghost"
     assert b.source != "caller-ghost"
     a.raw["capabilities"] = {}

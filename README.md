@@ -32,6 +32,10 @@ directly via [httpx](https://www.python-httpx.org/).
   per-model counts with no network call: per-model scales fitted
   against live provider count endpoints and re-fitted as models ship
   (the calibration flywheel).
+- **Media generation** — `generate_image` (plain and edit faces)
+  and `generate_audio` (the music door, distinct from local voice
+  synthesis via `speak()`) gate on each model row's capability face
+  before any spend; results ride `ChatResponse.media`.
 - **Reference CLI** — `llmkit chat`, `complete`, `embed`, `embed-images`,
   `estimate`, `transcribe`, `speak`, `bench`, `models`, `providers`,
   `version` commands. Interactive REPL with history.
@@ -49,8 +53,9 @@ streaming, tool calling, structured output, and state faces
 (`previous_response_id`, `store`, `include`) all work there. The
 GPT-6 generation routes tool calling through the Responses API, so
 those models take `openai-responses/<model>` — the chat wire still
-refuses those tool calls. Models on the gpt-5 line, including the
-`gpt-5.2` in the examples, are unaffected.
+refuses those tool calls. Rows the wire has retired ride marked
+deprecated in the bundled data; the resolver steers model selection
+around them.
 
 ## Install
 
@@ -145,12 +150,42 @@ async def main():
 
     async for chunk in client.acomplete_stream(
         [Message(Role.USER, "Stream me a poem.")],
-        model="openai/gpt-5.2",
+        model="openai/gpt-5.6-sol",
     ):
         print(chunk.text, end="", flush=True)
 
 asyncio.run(main())
 ```
+
+## Media generation
+
+Image and audio generation ride the completion wire on
+generation-capable model rows (the bundled Gemini image models and
+Lyria audio models today). Each door gates on the model row's
+capability face before any wire call or spend:
+
+```python
+resp = client.generate_image(
+    "A watercolor of the harbor",
+    model="gemini/gemini-3-pro-image",   # row declares image_output
+)
+block = resp.media[0]  # MediaBlock: .media_type (e.g. "image/png"), .data (bytes)
+
+# The edit face: `input` takes image bytes or a file path; the row
+# must also declare image_edit
+resp = client.generate_image("Make the sky stormy", input="harbor.png",
+                             model="gemini/gemini-3-pro-image")
+
+# The music door: the row must declare audio_output -- distinct from
+# the local ONNX voice door speak()
+resp = client.generate_audio("An upbeat synthwave loop, 30 seconds",
+                             model="gemini/lyria-3.5")
+```
+
+`.media` is `list[MediaBlock]` -- provider-named MIME plus raw bytes
+(`.media_type` / `.data`), honest empty list when the turn carried no
+media; text and media mix in one reply. Async twins:
+`agenerate_image` / `agenerate_audio`.
 
 ## Model routing
 
@@ -163,7 +198,7 @@ string without a prefix raises `ValueError`.
 |-------|-------------|
 | `ollama/gemma4` | Ollama, model `gemma4` |
 | `anthropic/claude-opus-4-5-20251101` | Anthropic, that model |
-| `openai/gpt-5.2` | OpenAI, model `gpt-5.2` |
+| `openai/gpt-5.6-sol` | OpenAI, model `gpt-5.6-sol` |
 | `gemini/gemini-3.8-flash` | Gemini, that model |
 | `claude-opus-4-5-20251101` | `ValueError` (no prefix) |
 
@@ -211,6 +246,11 @@ own `reasoning_profile`, and may reference shipped profiles by id
 (validated lazily against the bundled set); a consumer profile shadows
 its shipped name. Bundled answers ride unchanged when no consumer files
 are in play.
+
+Supplied paths are confined by default (`confine_model_data=True`):
+an absolute path needs `model_data_dir` set -- every path must resolve
+inside it -- or the config refuses typed at construction; pass
+`confine_model_data=False` to opt out.
 
 **Per-call overrides:** `retries`, `retry_budget`, `retry_backoff` kwargs
 on `complete()`, `complete_stream()`, and `embed()` override the client
@@ -318,12 +358,15 @@ pytest
 ## Architecture
 
 ```
-src/llmkit/                  # 46 top-level modules; load-bearing faces:
+src/llmkit/                  # top-level modules; load-bearing faces:
 ├── __init__.py              # public API surface ("__all__")
 ├── client/                  # LLMClient / AsyncLLMClient (facade + base.py)
 ├── client_config.py         # ClientConfig dataclass, env-var resolution
+├── client_engine.py          # per-op engines: validate, resolve, retry/
+│                            #   backoff, the provider call, usage recording
 ├── transport.py             # runner lifecycle, sync/async plumbing
-├── orchestration.py         # call orchestration shared sync/async
+├── orchestration.py         # non-streaming operation orchestration
+│                            #   (payload build + POST pipeline)
 ├── provider.py              # LLMProvider ABC (Tool/ToolChoice/StreamChunk live in types.py)
 ├── errors.py                # exception hierarchy
 ├── messages.py              # Message, Role, content blocks

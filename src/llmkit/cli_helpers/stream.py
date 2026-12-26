@@ -82,7 +82,12 @@ def iter_stream(
     # close path).
     try:
         it = iter(stream)
-    except BaseException as e:  # the iter face: the stream's own fault
+    except KeyboardInterrupt as e:
+        # The abort rides the stream contract (same face as the draw
+        # and processing arms below).
+        return StreamResult(
+            text="", final_chunk=None, error=e, tool_calls=[])
+    except Exception as e:  # the iter face: the stream's own fault
         return StreamResult(
             text="", final_chunk=None, error=e, tool_calls=[])
     while True:

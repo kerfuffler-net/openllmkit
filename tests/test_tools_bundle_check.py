@@ -1,6 +1,6 @@
 """tools/bundle_check.py -- the pure diff logic of the bundle maintenance `check` mode.
 
-Plan: plans/2026-10-16_bundle_maintenance_tooling.md. The tool REPORTS; it never edits
+The tool REPORTS; it never edits
 bundle files. These pins cover the network-free core (id diff, price diff, shutdown feed,
 staleness, resolution class).
 """

@@ -58,3 +58,37 @@ def test_the_escapes():
     with pytest.raises(LLMKitConfigurationError, match="cleartext"):
         _refuse_cleartext("http://api.example.com", "EMPTY",
                           allow_insecure_http=False)
+
+
+def test_allow_insecure_http_is_a_strict_bool():
+    """The relaxation is an explicit act, never a truthiness read:
+    bool("false") is True, so an env/config string must refuse typed
+    instead of silently enabling cleartext."""
+    with pytest.raises(LLMKitConfigurationError, match="must be a bool"):
+        _refuse_cleartext("http://api.example.com/v1", "sk-real",
+                          allow_insecure_http="false")
+    with pytest.raises(LLMKitConfigurationError, match="must be a bool"):
+        _refuse_cleartext("http://api.example.com/v1", "sk-real",
+                          allow_insecure_http=1)
+
+
+def test_strict_bool_refuses_before_endpoint_logic():
+    """The ordering claim: a non-bool confession refuses typed ahead
+    of the endpoint law -- even a URL that would fail to parse."""
+    with pytest.raises(LLMKitConfigurationError, match="must be a bool"):
+        _refuse_cleartext("http://[broken", "sk-real",
+                          allow_insecure_http="false")
+
+
+def test_audit_face_rides_the_strict_bool():
+    """The client-seam audit passes the confessed value through raw:
+    a non-bool confession refuses there too (one law, both faces)."""
+    from llmkit.security import audit_provider_transport
+
+    class _Confess:
+        api_key = "sk-real"
+        base_url = "http://api.example.com/v1"
+        allow_insecure_http = "false"
+
+    with pytest.raises(LLMKitConfigurationError, match="must be a bool"):
+        audit_provider_transport(_Confess())

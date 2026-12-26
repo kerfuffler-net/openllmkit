@@ -97,6 +97,20 @@ def _cap_error_message(message: str) -> str:
     return message[:keep] + marker
 
 
+def _render_capped_error_line(prefix: str, message: str) -> str:
+    """The rendered exception face: prefix + message, capped once.
+
+    ONE composition home: the prefix rides inside the bound and a
+    prefix alone can never push the face past
+    MAX_ERROR_MESSAGE_CHARS. When the prefix pushes the composed
+    face over the bound the outer cap cuts the tail (the inner
+    marker may be sliced and a second marker appended -- bounded
+    and honest, the count names what dropped); the construction
+    cap on the message payload is a separate, documented law.
+    """
+    return _cap_error_message(prefix + message)
+
+
 class LLMKitProviderError(LLMKitError):
     """A provider returned an error response or HTTP failure.
 
@@ -107,12 +121,17 @@ class LLMKitProviderError(LLMKitError):
         except LLMKitProviderError as e:
             log.error("provider=%s status=%s msg=%s", e.provider, e.status, e.message)
 
-    Retryability is NOT uniform under this base class. The shipped
-    retry machinery (:func:`llmkit.retry._is_retryable`) treats
-    ``LLMKitAuthError`` (bad credentials) and ``LLMKitQuotaError``
-    (out of quota) as NON-retryable; ``LLMKitMalformedResponseError``
-    (truncated 200 body) IS retryable; other unclassified status
-    failures retry only on the documented status rule (408 or 5xx).
+    Retryability is declared on the class: the shipped retry
+    machinery (:func:`llmkit.retry._is_retryable`) reads the
+    ``retryable`` attribute down the MRO -- a declared
+    ``True`` / ``False`` wins, and this base's ``None`` derives from
+    the status rule (spec 091: status-None transport plus 408/5xx
+    retry). A declared True/False wins inside the classifier (the
+    declaration is read before every type arm); the retry loops'
+    ``_NON_RETRYABLE`` fast-path arm still re-raises its members
+    before the classifier. The shipped subclasses declare the classification:
+    ``LLMKitAuthError`` and ``LLMKitQuotaError`` never retry;
+    ``LLMKitRateLimitError`` and ``LLMKitMalformedResponseError`` do.
     A caller with its own generic "catch ProviderError, retry"
     handler MUST re-check the permanent members first.
 
@@ -124,6 +143,10 @@ class LLMKitProviderError(LLMKitError):
     place -- both forms carry one cap at construction and are
     never asserted equal.
     """
+
+    #: The retry classifier's declaration (spec 091): declared
+    #: True / False wins; None derives from the status rule.
+    retryable: bool | None = None
 
     def __init__(self, provider: str, status: int | None, message: str) -> None:
         # The message cap is enforced here so a directly-constructed
@@ -142,9 +165,10 @@ class LLMKitProviderError(LLMKitError):
             # request reached the server). Render without the
             # status prefix to keep the message readable.
             prefix = f"[{provider}] "
-        # The rendered face obeys the bound its payload already
-        # carries: the prefix rides inside MAX_ERROR_MESSAGE_CHARS.
-        rendered = prefix + message[: max(MAX_ERROR_MESSAGE_CHARS - len(prefix), 0)]
+        # The rendered face composes through the ONE render home:
+        # prefix + capped message, capped once -- the prefix alone
+        # can never push the face past the bound.
+        rendered = _render_capped_error_line(prefix, message)
         super().__init__(rendered)
 
     def __reduce__(self) -> "tuple[type[LLMKitProviderError], tuple[Any, ...]]":
@@ -157,6 +181,8 @@ class LLMKitProviderError(LLMKitError):
 class LLMKitAuthError(LLMKitProviderError):
     """Provider rejected the credentials (HTTP 401/403)."""
 
+    retryable = False
+
 
 class LLMKitRateLimitError(LLMKitProviderError):
     """Provider rate-limited the request (HTTP 429 -- transient).
@@ -165,6 +191,8 @@ class LLMKitRateLimitError(LLMKitProviderError):
     inspect ``e.message`` for the raw text or, for HTTP-aware errors,
     parse headers upstream.
     """
+
+    retryable = True
 
 
 class LLMKitQuotaError(LLMKitProviderError):
@@ -187,6 +215,8 @@ class LLMKitQuotaError(LLMKitProviderError):
     Retry semantics: don't retry without operator intervention.
     """
 
+    retryable = False
+
 
 class LLMKitStreamError(LLMKitProviderError):
     """Error raised during streaming that includes partial text.
@@ -200,6 +230,8 @@ class LLMKitStreamError(LLMKitProviderError):
     ``except LLMKitProviderError`` handlers continue to work. Callers that
     want partial text should catch ``LLMKitStreamError`` directly.
     """
+
+    _llmkit_merged_once = False
 
     def __init__(
         self,
@@ -252,30 +284,6 @@ class LLMKitStreamTimeoutError(LLMKitStreamError):
         )
 
 
-class LLMKitStreamTextOverflowError(LLMKitStreamError):
-    """A stream's aggregate text exceeded ``max_stream_text``.
-
-    A caller-policy abort, not a faulty wire: the cap guards runaway
-    tool-loop streams. Carries the accumulated prefix in
-    ``partial_text`` like every stream error; never retried (the cap
-    fires identically on every attempt).
-    """
-
-    def __init__(
-        self,
-        provider: str,
-        message: str,
-        partial_text: str = "",
-    ) -> None:
-        super().__init__(provider, None, message, partial_text=partial_text)
-
-    def __reduce__(self) -> "tuple[type[LLMKitStreamError], tuple[Any, ...]]":
-        return (
-            type(self),
-            (self.provider, self.message, self.partial_text),
-        )
-
-
 class LLMKitMalformedResponseError(LLMKitProviderError):
     """A success-status response whose body was malformed or truncated.
 
@@ -286,6 +294,8 @@ class LLMKitMalformedResponseError(LLMKitProviderError):
     transport boundary). A VALID-JSON body with the wrong shape is NOT
     this -- it stays a plain LLMKitProviderError (non-transient).
     """
+
+    retryable = True
 
 
 class LLMKitConfigurationError(LLMKitError):
@@ -350,6 +360,40 @@ class LLMKitRequestError(LLMKitError):
     def __init__(self, message: str) -> None:
         self.message = message
         super().__init__(message)
+
+
+class LLMKitStreamTextOverflowError(LLMKitRequestError):
+    """A stream's aggregate text exceeded ``max_stream_text``.
+
+    A caller-policy abort, not a provider fault: the cap guards
+    runaway tool-loop streams -- fixing it means raising the cap
+    (``max_stream_text``). Carries the accumulated prefix in
+    ``partial_text`` (content, never capped); never retried (the
+    retry table still names it -- the cap fires identically on
+    every attempt).
+    """
+
+    def __init__(
+        self,
+        provider: str,
+        message: str,
+        partial_text: str = "",
+    ) -> None:
+        # partial_text is CONTENT (the caller's recovery payload):
+        # it is never capped -- the message cap is the message
+        # faces' law, the recovery payload is not an error message.
+        raw = _cap_error_message(message)
+        self.provider = provider
+        self.partial_text = partial_text
+        super().__init__(
+            _render_capped_error_line(f"[{provider}] ", raw))
+        self.message = raw
+
+    def __reduce__(self) -> "tuple[type[LLMKitStreamTextOverflowError], tuple[Any, ...]]":
+        return (
+            type(self),
+            (self.provider, self.message, self.partial_text),
+        )
 
 
 class LLMKitRequestTooLargeError(LLMKitRequestError):

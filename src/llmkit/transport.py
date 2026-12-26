@@ -55,6 +55,13 @@ if TYPE_CHECKING:
 # its own error at the next wire op.
 DRAIN_TIMEOUT_S = 5.0
 
+# The client-construction fallback for an unset ``timeout`` knob
+# (the provider's documented default). httpx reads an explicit
+# Timeout(None) as NO timeout on connect/read/write/pool; the
+# documented face is "the transport default applies", so None
+# resolves here instead of reaching httpx raw.
+DEFAULT_TIMEOUT_S = 300.0
+
 
 def _close_runner_at_exit(
     runners: dict[int, tuple[threading.Thread, asyncio.Runner]],
@@ -140,7 +147,11 @@ class ProviderTransport:
             self._client = (
                 client
                 if client is not None
-                else httpx.Client(timeout=self._provider.timeout)
+                else httpx.Client(
+                    timeout=self._provider.timeout
+                    if self._provider.timeout is not None
+                    else DEFAULT_TIMEOUT_S
+                )
             )
 
     def client(self) -> "httpx.Client":
@@ -189,6 +200,8 @@ class ProviderTransport:
                 if self._async_client is None:
                     self._async_client = httpx.AsyncClient(
                         timeout=self._provider.timeout
+                        if self._provider.timeout is not None
+                        else DEFAULT_TIMEOUT_S
                     )
         self._check_loop_binding()
         return self._async_client

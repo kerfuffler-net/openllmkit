@@ -1,6 +1,6 @@
-"""Live smoke suite for llmkit v1.0 (plan: plans/2026-10-18_v1_finish_plan.md; current_state item 0).
+"""Live smoke suite for llmkit.
 
-Real model calls against OpenAI, Anthropic, Gemini, Ollama and a vLLM serving engine. OFF by default: run on demand with
+Real model calls against OpenAI, Anthropic, Gemini, Ollama, a vLLM serving engine and the OpenAI Responses wire. OFF by default: run on demand with
 ``pytest -m live tests/live``. It is never part of the normal gate or CI: it spends real tokens and depends
 on vendor uptime. Cases assert shape and invariants, never model wording. Each provider's models are
 resolved from the bundle (the cheapest current row that carries a live-verified output limit) or, for the serving engine, live from /v1/models -- never
@@ -17,6 +17,7 @@ import os
 import re
 import time
 from dataclasses import dataclass, field
+from typing import Any
 
 import httpx
 import pytest
@@ -27,8 +28,9 @@ from llmkit import (
 )
 from llmkit.model_info import get_lookup
 
-PROVIDERS = ('openai', 'anthropic', 'gemini', 'ollama', 'vllm')
-_KEY_ENV = {'openai': 'OPENAI_API_KEY', 'anthropic': 'ANTHROPIC_API_KEY', 'gemini': 'GEMINI_API_KEY', 'vllm': 'VLLM_BASE_URL'}
+PROVIDERS = ('openai', 'anthropic', 'gemini', 'ollama', 'vllm', 'openai-responses')
+_KEY_ENV = {'openai': 'OPENAI_API_KEY', 'anthropic': 'ANTHROPIC_API_KEY', 'gemini': 'GEMINI_API_KEY',
+            'openai-responses': 'OPENAI_API_KEY', 'vllm': 'VLLM_BASE_URL'}
 _NOT_CHAT = ('codex', 'pro', 'image', 'tts', 'live', 'audio', 'embed', 'transcribe', 'realtime', 'search',
              'deep-research', 'antigravity', 'lyria', 'veo', 'robotics', 'computer-use', 'customtools',
              'nano-banana', 'omni', '-latest')
@@ -67,9 +69,28 @@ class _Ledger:
             row.tokens += int(usage.get('input_tokens') or 0) + int(usage.get('output_tokens') or 0)
             try:
                 from llmkit.pricing import compute_cost
-                row.cost += compute_cost(model.split('/', 1)[-1], usage) or 0.0
+                row.cost += compute_cost(
+                    _bundle_pricing(provider, model.split('/', 1)[-1]),
+                    usage,
+                ) or 0.0
             except Exception:
                 pass
+
+
+def _bundle_pricing(provider: str, model_id: str) -> Any:
+    """The bundle row's pricing face for the cost receipt: the id
+    resolves through the bundled lookup; a live row outside the
+    bundle rides unpriced (the $ column stays honest)."""
+    rows = _BUNDLE_ROWS.get(provider)
+    if rows is None:
+        rows = _BUNDLE_ROWS[provider] = {
+            i.id: i for i in get_lookup(provider).iter_models()
+        }
+    info = rows.get(model_id)
+    return info.pricing if info is not None else None
+
+
+_BUNDLE_ROWS: dict = {}
 
 
 LEDGER = _Ledger()
@@ -200,6 +221,11 @@ class Ctx:
     def async_client(self) -> AsyncLLMClient:
         return AsyncLLMClient(config=self.config())
 
+    def live(self, model: str, fn):
+        """One arbitrary provider face through the suite's laws: budget
+        gate, one-retry flake policy, ledger receipt."""
+        return _call(self, model, fn)
+
 
 @pytest.fixture(params=PROVIDERS)
 def ctx(request):
@@ -245,6 +271,48 @@ def ctx(request):
     client.close()
 
 
+@pytest.fixture()
+def wire_ctx():
+    # The Responses wire's dedicated faces ride the suite's laws through the
+    # same Ctx: discovery via _first_answering, ledger routing, retry, budget,
+    # and the per-run receipt row are all shared.
+    provider = 'openai-responses'
+    env = _KEY_ENV.get(provider)
+    if env and not os.environ.get(env):
+        pytest.skip(f'{provider}: {env} not set')
+    cands = _candidates(provider, False) + _candidates(provider, True)
+    client = LLMClient(config=ClientConfig(
+        default_provider=provider, default_model=f'{provider}/{(cands or ["x"])[0]}'))
+    try:
+        plain = _first_answering(client, provider, cands)
+    except LLMKitAuthError as e:
+        client.close()
+        pytest.skip(f'{provider}: key rejected ({type(e).__name__}: {str(e)[:100]})')
+    if not plain:
+        client.close()
+        pytest.skip(f'{provider}: no plain model resolved')
+    c = Ctx(provider, plain, None, client)
+    yield c
+    client.close()
+
+
+@pytest.fixture()
+def gemini_media():
+    # The media doors' dedicated faces (music, image, embeddings): the
+    # shared laws ride (budget gate, one-retry flake policy, ledger
+    # receipt) and the aimed rows resolve live by capability at call
+    # time -- never hardcoded.
+    provider = 'gemini'
+    env = _KEY_ENV.get(provider)
+    if env and not os.environ.get(env):
+        pytest.skip(f'{provider}: {env} not set')
+    client = LLMClient(config=ClientConfig(
+        default_provider=provider, default_model=f'{provider}/x'))
+    c = Ctx(provider, 'x', None, client)
+    yield c
+    client.close()
+
+
 def pytest_collection_modifyitems(config, items):
     expr = config.getoption('markexpr') or ''
     if re.search(r'(?<!not )\blive\b', expr):
@@ -255,17 +323,31 @@ def pytest_collection_modifyitems(config, items):
             item.add_marker(skip)
 
 
+def _ledger_row_for(nodeid: str):
+    # Longest provider name first: the hyphenated wire's nodeids must not
+    # land in the prefix provider's ledger row. The dedicated wire-faces
+    # file carries no provider param: its nodeids ride the wire's row by
+    # its file name.
+    for p in sorted(PROVIDERS, key=len, reverse=True):
+        if f'[{p}' in nodeid:
+            return LEDGER.rows[p]
+    if 'test_openai_responses_live' in nodeid:
+        return LEDGER.rows['openai-responses']
+    if 'test_gemini_media_live' in nodeid:
+        return LEDGER.rows['gemini']
+    return None
+
+
 def pytest_runtest_logreport(report):
-    for p in PROVIDERS:
-        if f'[{p}' in report.nodeid:
-            row = LEDGER.rows[p]
-            if report.when == 'call' and report.passed:
-                row.passed += 1
-            elif report.skipped:
-                row.skipped += 1
-            elif report.failed:
-                row.failed += 1
-            return
+    row = _ledger_row_for(report.nodeid)
+    if row is None:
+        return
+    if report.when == 'call' and report.passed:
+        row.passed += 1
+    elif report.skipped:
+        row.skipped += 1
+    elif report.failed:
+        row.failed += 1
 
 
 def pytest_terminal_summary(terminalreporter):

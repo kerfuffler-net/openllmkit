@@ -2,12 +2,14 @@
 rows and the consumer rows into one provenance-stamped answer, and ``ConsumerModelData`` loads a
 consumer's own model files in the same bundled schema. Built on the pure lookup in ``llmkit.model_info``.
 ``compose()`` is the ONE merge: field by field, the first rung that declares a field wins
-(spec 050); capabilities included.
+(spec 050); capabilities included. ``resolve_outcome()`` is the outcome door (the row plus
+the degrade flag); ``resolve()`` is the row door (the row or None).
 """
 
 from __future__ import annotations
 
 import copy
+import httpx
 import logging
 import json
 import dataclasses
@@ -15,9 +17,14 @@ import datetime
 from pathlib import Path
 from typing import Any, Callable
 
-from llmkit.errors import LLMKitConfigurationError
+from llmkit.errors import (
+    LLMKitConfigurationError,
+    LLMKitError,
+    LLMKitProviderError,
+)
 from llmkit.model_info_parse import ModelInfo, private_info_copy
 from llmkit.model_info_parse import (
+    CAPABILITY_FIELDS,
     SOURCE_BUNDLED_DEFAULTS,
     SOURCE_BUNDLED_EXACT,
     SOURCE_BUNDLED_FAMILY,
@@ -37,6 +44,19 @@ SOURCE_DEFAULT = "default"
 
 
 _log = logging.getLogger("llmkit.model_resolve")
+
+# The typed transport/decode net the hook boundary degrades on: the
+# provider/transport error family plus the wire faces. The
+# configuration, request, and lifecycle faces and bug-shaped errors
+# fall through the net and propagate (a misconfigured hook is not an
+# outage; a hook bug is not a transport failure) -- the caching
+# caller owns their ERROR face and its no-live-data composition. One
+# home: the request path's face classification (client/metadata.py)
+# reads the same tuple, so the two faces can never drift.
+_TRANSPORT_DECODE_NET = (
+    LLMKitProviderError, httpx.HTTPError, json.JSONDecodeError,
+    UnicodeDecodeError, OSError,
+)
 
 
 # =====================================================================
@@ -70,8 +90,10 @@ class ConsumerModelData:
     (fail loud, never a silently-half-loaded table).
 
     Paths are read exactly as given (no confinement here): they are the
-    consumer's own configuration. To confine them to one directory
-    (symlinks and ``..`` followed), set ``ClientConfig.model_data_dir``.
+    consumer's own configuration. The client loader confines by default:
+    an absolute path without ``ClientConfig.model_data_dir`` refuses
+    typed (``confine_model_data=False`` opts out); ``model_data_dir``
+    confines every path to one directory (symlinks and ``..`` followed).
     """
 
     def __init__(self, provider: str, *paths: "Path | str") -> None:
@@ -160,16 +182,37 @@ class ConsumerModelData:
             return None
         return self._private_copy(row, SOURCE_CONSUMER_FAMILY)
 
-    def _match_family(self, model_id: str) -> ModelInfo | None:
-        best: ModelInfo | None = None
+    def _match_family(
+        self, model_id: str, with_models: bool = True,
+    ) -> ModelInfo | None:
+        """Longest boundary-safe prefix entry across the consumer
+        tables; equal lengths keep the model row (the bundled tie
+        law). with_models=True (the scalar family face) also answers
+        from an exact ``models`` row naming the id as one of its
+        variants (a model key is also a family for its tagged and
+        dated variants, the bundled law); with_models=False (the
+        capability face) answers ``families`` rows only."""
+        best_row: ModelInfo | None = None
         for row in self._family_rows:
             # Exact keys never claim family (the shared matcher
             # law): the exact rung answers for the id itself.
             if row.id != model_id and _prefix_matches(row.id, model_id) and (
-                best is None or len(row.id) > len(best.id)
+                best_row is None or len(row.id) > len(best_row.id)
             ):
-                best = row
-        return best
+                best_row = row
+        best_model: ModelInfo | None = None
+        if with_models:
+            for table in self._tables:
+                for key, sibling in table.items():
+                    if key != model_id and _prefix_matches(key, model_id) and (
+                        best_model is None or len(key) > len(best_model.id)
+                    ):
+                        best_model = sibling
+        if best_model is not None and (
+            best_row is None or len(best_model.id) >= len(best_row.id)
+        ):
+            return best_model
+        return best_row
 
     def exact_capabilities(self, model_id: str) -> dict[str, bool] | None:
         """The first consumer table's declared capability block for the
@@ -183,7 +226,7 @@ class ConsumerModelData:
     def family_capabilities(self, model_id: str) -> tuple[dict[str, bool], bool] | None:
         """The longest matching consumer family row's capability block as
         ``(block, complete)``, or None."""
-        row = self._match_family(model_id)
+        row = self._match_family(model_id, with_models=False)
         if row is not None and (row.raw or {}).get("capabilities") is not None:
             return dict(row.raw["capabilities"]), bool(row.raw.get("complete"))
         return None
@@ -250,12 +293,15 @@ if _partition_drift:
 
 
 def _declared(value: Any) -> bool:
+    """Whether a rung value declares its scalar field (first-declared-wins).
+
+    A pricing object declares itself only with its base rates present
+    (``ModelPricing.complete``): an all-None shell must not shadow the real
+    table's pricing and zero every cost read (``None`` rates do not bill).
+    Any other value declares when it is not ``None`` and not the empty
+    string.
+    """
     if isinstance(value, ModelPricing):
-        # A pricing object declares itself only with its base rates
-        # present: an all-None shell here would shadow the real
-        # table's pricing and zero every cost read (None rates do
-        # not bill). ``complete`` is the same membership law the
-        # pricing tables themselves read.
         return value.complete
     return value is not None and value != ""
 
@@ -276,7 +322,12 @@ def compose(
     replaces the capability ladder, otherwise it overlays it key by key.
     ``source`` names the highest rung that contributed; None when no rung
     knows the id."""
-    lookup = get_lookup(provider)
+    # The ladder machinery face: the composing seam tolerates an
+    # unknown provider key (the silent-elsewhere law is owned by the
+    # caller layers -- the client metadata fallback and the resolver's
+    # unknown-to-NotSupported conversion); the public get_lookup door
+    # stays strict.
+    lookup = get_lookup(provider, allow_unknown=True)
     rungs: list[tuple[str, ModelInfo]] = []
     if live is not None:
         rungs.append((SOURCE_LIVE, live))
@@ -342,6 +393,23 @@ def compose(
             "api_caps verdict must be a dict; refusing to fall "
             "back to bundled caps"
         )
+    if live is not None and api_caps is not None:
+        # The bundled and caller tables validate their capability
+        # blocks against the pinned vocabulary (caps words, bool
+        # values); the live verdict rides the same gate -- an unknown
+        # word or a non-bool value refuses typed instead of silently
+        # merging into the composed row. Bad entries render via
+        # repr(), so a hand-constructed row's non-str key refuses
+        # typed like every other malformed entry.
+        _bad = sorted(
+            repr(k) for k, v in api_caps.items()
+            if k not in CAPABILITY_FIELDS or not isinstance(v, bool)
+        )
+        if _bad:
+            raise LLMKitConfigurationError(
+                f"{live.provider or 'live'} model {model_id!r}: "
+                f"api_caps carries invalid entries: {', '.join(_bad)}"
+            )
     if live is not None and exhaustive and api_caps is None:
         # A translate declared completeness without carrying its
         # verdict (the provider-translation contract of specs
@@ -385,10 +453,20 @@ def compose(
                 # more specific face for a tagged id.
                 caps = dict(fam[0]) if fam[1] else {**defaults, **fam[0]}
                 cap_src = fam_src
-            elif b_tag is not None and (b_tag.raw or {}).get(
-                    "capabilities") is not None:
-                caps = {**defaults, **b_tag.raw["capabilities"]}
-                cap_src = SOURCE_BUNDLED_FAMILY
+            else:
+                # No family row carries the id's capability block:
+                # the family-grade rungs this merge already assembled
+                # may still carry one (a dated or tagged variant of a
+                # bundled MODEL row -- the pinned family law) -- walk
+                # them and take the first block declared.
+                for _fs, f_row in rungs:
+                    if _fs != SOURCE_BUNDLED_FAMILY:
+                        continue
+                    fam_caps = (f_row.raw or {}).get("capabilities")
+                    if fam_caps is not None:
+                        caps = {**defaults, **fam_caps}
+                        cap_src = SOURCE_BUNDLED_FAMILY
+                        break
         field_sources["capabilities"] = cap_src
         if api_caps:
             caps.update(api_caps)
@@ -439,6 +517,74 @@ def compose(
     return private_info_copy(composed)
 
 
+@dataclasses.dataclass(frozen=True)
+class ResolveOutcome:
+    """The result of one :func:`resolve_outcome` call: the composed
+    row and whether the live fetch degraded. The caching caller reads
+    ``degraded`` to keep a degraded row out of the cache, so the next
+    call retries the live fetch.
+    """
+    info: ModelInfo | None
+    degraded: bool
+
+
+def resolve_outcome(
+    provider: str,
+    model_id: str,
+    *,
+    fetch_hook: Any = None,
+    consumer: ConsumerModelData | None = None,
+    now: Callable[[], Any] | None = None,
+) -> ResolveOutcome:
+    """THE RESOLUTION LADDER (spec 050): fetch the live row through
+    ``fetch_hook`` (the provider's ``fetch_model_info``; None = not on
+    the server), then :func:`compose` the rungs field by field, and
+    return the :class:`ResolveOutcome` (the row plus the degrade flag).
+
+    The hook boundary degrades on the typed transport/decode net:
+    the provider/transport error family (:class:`LLMKitProviderError`
+    and its subclasses) plus the wire faces (httpx transport errors,
+    JSON and unicode decode errors, bare OS transport). The degrade
+    is marked on the returned
+    outcome: the caching caller reads ``degraded`` to keep a
+    degraded row out of the cache, so the next call retries the live
+    fetch.
+
+    Everything outside that net -- the configuration, request, and
+    lifecycle faces, programming-shaped errors (TypeError,
+    AttributeError, KeyError, a bare ValueError, RuntimeError), and
+    any other bare exception -- propagates: a hook bug is not a
+    transport failure, a misconfigured hook is not an outage, and
+    degrading either hides it as stale metadata. The hook contract
+    is typed errors for transport and decode, bare errors for bugs.
+
+    A hook raising its own BaseException still propagates. The
+    outcome's ``info`` is None only when no rung knows the id.
+    """
+    live: ModelInfo | None = None
+    degraded = False
+    if fetch_hook is not None:
+        try:
+            live = fetch_hook(model_id)
+        except _TRANSPORT_DECODE_NET as e:
+            # The degrading catch is the typed transport/decode net:
+            # the library's own error family plus the wire faces. A
+            # typed LLMKitError logs plain (library taxonomy); the
+            # wire faces log their stack so the cause is findable.
+            # Bug-shaped errors fall through the net and propagate
+            # bare (a hook bug is not a transport failure).
+            _log.warning(
+                "live model-info fetch for %r failed (%s: %s); "
+                "degrading to bundled/consumer JSON only",
+                model_id, type(e).__name__, e,
+                exc_info=not isinstance(e, LLMKitError),
+            )
+            degraded = True
+            live = None
+    info = compose(provider, model_id, live, consumer=consumer, now=now)
+    return ResolveOutcome(info=info, degraded=degraded)
+
+
 def resolve(
     provider: str,
     model_id: str,
@@ -446,37 +592,15 @@ def resolve(
     fetch_hook: Any = None,
     consumer: ConsumerModelData | None = None,
     now: Callable[[], Any] | None = None,
-    degraded: list[bool] | None = None,
 ) -> ModelInfo | None:
-    """THE RESOLUTION LADDER (spec 050): fetch the live row through
-    ``fetch_hook`` (the provider's ``fetch_model_info``; None = not on
-    the server), then :func:`compose` the rungs field by field. Any
-    Exception the hook raises -- transport failures and bare
-    programming bugs alike -- logs a WARNING and degrades to the
-    bundled/consumer rungs; the degrade is marked on ``degraded`` (an
-    out-list the caching caller reads to keep the degraded row out of
-    the cache, so the next call retries the live fetch). A hook
-    raising its own BaseException still propagates. Returns None only
-    when no rung knows the id."""
-    live: ModelInfo | None = None
-    if fetch_hook is not None:
-        try:
-            live = fetch_hook(model_id)
-        except Exception as e:
-            # The degrading catch is a hook boundary, not a library
-            # boundary: a caller-supplied hook may surface bare
-            # exceptions, and the degrade face must not depend on
-            # the caller remembering the taxonomy. (A hook raising
-            # its own BaseException still propagates.)
-            _log.warning(
-                "live model-info fetch for %r failed (%s: %s); "
-                "degrading to bundled/consumer JSON only",
-                model_id, type(e).__name__, e,
-            )
-            if degraded is not None:
-                degraded.append(True)
-            live = None
-    return compose(provider, model_id, live, consumer=consumer, now=now)
+    """The row door: compose the ladder and return the row (or None
+    when no rung knows the id). The degrade flag rides
+    :func:`resolve_outcome` for the caching caller that keeps a
+    degraded row out of the cache."""
+    return resolve_outcome(
+        provider, model_id,
+        fetch_hook=fetch_hook, consumer=consumer, now=now,
+    ).info
 
 
 def _shipped_profile_names(provider: str) -> frozenset[str]:
@@ -485,12 +609,17 @@ def _shipped_profile_names(provider: str) -> frozenset[str]:
     shipped profile without embedding the shipped block; the runtime
     seam reads the shipped block as the fallback). Empty when the
     provider ships no reasoning block."""
-    shipped = get_lookup(provider).reasoning_block()
+    # Data-door machinery face: the shipped-profile seam serves the
+    # consumer load guard and the reasoning resolver, both of which
+    # tolerate an unknown provider by contract (no profiles).
+    shipped = get_lookup(provider, allow_unknown=True).reasoning_block()
     profiles = (shipped or {}).get("profiles")
     return frozenset(profiles) if isinstance(profiles, dict) else frozenset()
 
 
 def reasoning_block(provider: str) -> dict[str, Any] | None:
     """The provider bundle's ``reasoning`` block (templates + named profiles),
-    a copy, or None. Data door for ``llmkit.reasoning`` (spec 050/110)."""
-    return get_lookup(provider).reasoning_block()
+    a copy, or None. Data door for ``llmkit.reasoning`` (spec 050/110);
+    an unknown provider key composes empty -- the resolver converts
+    its no-block face to ``LLMKitNotSupportedError``."""
+    return get_lookup(provider, allow_unknown=True).reasoning_block()

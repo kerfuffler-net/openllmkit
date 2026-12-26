@@ -8,8 +8,9 @@ that the real OpenAI wire does not:
 - discovery richness: ``GET /v1/models`` emits ``max_model_len``
   per entry (the serving truth: actual ``--max-model-len`` + rope
   config at boot) -- the listing builds live-sourced partial rows
-  (``SOURCE_LIVE`` + fetch stamp on the rows that carry the
-  field), and the compose()/resolve() ladder overlays that
+  (every row stamps ``SOURCE_LIVE`` + the fetch timestamp; the
+  context window is set only where the field is present), and
+  the compose()/resolve() ladder overlays that
   serving truth on the bundled row;
 - reasoning text: with the server booted ``--reasoning-parser``,
   the wire returns the reasoning field (server-parser-dependent
@@ -35,7 +36,7 @@ from llmkit.request import CompletionRequest
 
 import datetime
 import os
-from typing import Any, AsyncGenerator, Generator, TYPE_CHECKING
+from typing import Any, TYPE_CHECKING
 
 
 from llmkit.constants import VLLM_API_KEY, VLLM_BASE_URL
@@ -48,19 +49,12 @@ from llmkit.errors import (
 from llmkit.model_info_parse import SOURCE_LIVE
 from llmkit.provider import _apply_include_reasoning
 from llmkit.capabilities import ProviderCapabilities
-from llmkit.stream_pump import aiter_sse_lines, iter_sse_lines
-from llmkit.stream_template import astream_template, stream_template, StreamHooks, build_stream_timeout, stream_http_error
 from llmkit.types import ChatResponse, StreamChunk
 from llmkit.providers.openai.provider import OpenAIProvider
 from functools import partial
 
 from llmkit.providers.openai.convert import _build_complete_payload as _oai_build_complete_payload
 from llmkit.providers.openai.profile import VLLM_PROFILE
-from llmkit.providers.openai.sse import (
-    _openai_stream_final,
-    _openai_stream_prepare,
-    _openai_stream_step,
-)
 from llmkit.providers.vllm.convert import (
     _check_include_reasoning,
     _reasoning_declared,
@@ -113,11 +107,7 @@ class VllmProvider(OpenAIProvider):
     ) -> None:
         # Reject unknown kwargs so typos fail at construction
         # rather than at first call (the fail-closed law).
-        if _unused:
-            raise TypeError(
-                f"VllmProvider got unexpected keyword argument(s): "
-                f"{', '.join(sorted(_unused))}"
-            )
+        self._reject_unknown_kwargs(_unused)
         # Env resolution BEFORE super().__init__: the openai
         # constructor resolves OPENAI_API_KEY/OPENAI_BASE_URL by
         # name; passing the resolved vllm values through its
@@ -191,203 +181,67 @@ class VllmProvider(OpenAIProvider):
                 f"{n!r}")
         return n
 
-    # -- complete -------------------------------------------------------
+    # -- family hook overrides ------------------------------------------
 
-    def complete(self, request: "CompletionRequest") -> ChatResponse:
-        model = request.model
-        messages = request.messages
-        options = request.options
-        format_schema = request.format_schema
-        tools = request.tools
-        tool_choice = request.tool_choice
-        seed = request.seed
-        stop = request.stop
-        reasoning = request.reasoning
-        include_reasoning = request.include_reasoning
-        output_cap = request.output_cap
-        model_info = request.model_info
-        _check_include_reasoning(model, include_reasoning)
-        resp = self._do_complete(
-            model, messages,
-            url=f"{self.base_url}/v1/chat/completions",
-            headers=self._headers(),
-            build_payload=_build_complete_payload,
-            parse_response=_vllm_response_to_chat,
-            options=options,
-            format_schema=format_schema,
-            tools=tools,
-            tool_choice=tool_choice,
-            seed=seed,
-            stop=stop,
-            reasoning=reasoning,
-            output_cap=output_cap,
-            model_info=model_info,
-        )
-        # The canonical strip, ONE home (the strip law): False strips
-        # even when the server deliberated; None and True never do.
-        resp = _apply_include_reasoning(resp, include_reasoning)
-        return resp
+    def _chat_callables(self) -> tuple[Any, Any]:
+        """The vLLM wire identity: the profile-partial payload
+        builder and the vllm response parser."""
+        return (_build_complete_payload, _vllm_response_to_chat)
 
-    async def acomplete(self, request: "CompletionRequest") -> ChatResponse:
-        """Async version of :meth:`complete`."""
-        model = request.model
-        messages = request.messages
-        options = request.options
-        format_schema = request.format_schema
-        tools = request.tools
-        tool_choice = request.tool_choice
-        seed = request.seed
-        stop = request.stop
-        reasoning = request.reasoning
-        include_reasoning = request.include_reasoning
-        output_cap = request.output_cap
-        model_info = request.model_info
-        _check_include_reasoning(model, include_reasoning)
-        resp = await self._do_acomplete(
-            model, messages,
-            url=f"{self.base_url}/v1/chat/completions",
-            headers=self._headers(),
-            build_payload=_build_complete_payload,
-            parse_response=_vllm_response_to_chat,
-            options=options,
-            format_schema=format_schema,
-            tools=tools,
-            tool_choice=tool_choice,
-            seed=seed,
-            stop=stop,
-            reasoning=reasoning,
-            output_cap=output_cap,
-            model_info=model_info,
-        )
-        resp = _apply_include_reasoning(resp, include_reasoning)
-        return resp
+    def _reasoning_face(self, request: "CompletionRequest") -> Any:
+        """The pre-face: the per-model fail-closed guard runs
+        BEFORE any wire call -- an include_reasoning ask on a row
+        that does not declare reasoning_text refuses here, never
+        at the strip site."""
+        _check_include_reasoning(request.model, request.include_reasoning)
+        return None
 
-    # -- complete_stream -----------------------------------------------
+    def _chat_response_post_face(
+        self, resp: ChatResponse, request: "CompletionRequest",
+        handle: Any) -> ChatResponse:
+        """The post-face: the canonical strip, ONE home (the strip
+        law) -- False strips even when the server deliberated; None
+        and True never do."""
+        return _apply_include_reasoning(resp, request.include_reasoning)
 
-    def complete_stream(self, request: "CompletionRequest") -> Generator[StreamChunk, None, None]:
-        """Stream chat completions from a vLLM server.
+    def _chunk_final_face(
+        self, chunk: "StreamChunk | None", request: "CompletionRequest",
+        handle: Any) -> "StreamChunk | None":
+        """The stream final face rides through: the per-chunk strip
+        already ran in the step."""
+        return chunk
 
-        Same SSE contract as the openai stream (text deltas in
-        ``text``, tool calls flushed complete on ``[DONE]``,
-        final-usage on the last chunk). The vllm difference: the
-        reasoning field (either spelling) rides ``chunk.reasoning``
-        under the strip law -- surfaced when the row declares
-        ``reasoning_text`` unless ``include_reasoning is False``
-        (``None`` never strips, twin-consistent with the sync
-        path); content deltas stay byte-identical.
-        """
-        model = request.model
-        messages = request.messages
-        options = request.options
-        format_schema = request.format_schema
-        tools = request.tools
-        tool_choice = request.tool_choice
-        seed = request.seed
-        stop = request.stop
-        reasoning = request.reasoning
-        include_reasoning = request.include_reasoning
-        output_cap = request.output_cap
-        model_info = request.model_info
-        _check_include_reasoning(model, include_reasoning)
-        reasoning_declared = _reasoning_declared(model)
-        (partialjson, payload, url, state) = _openai_stream_prepare(
-            self.provider_key, self.base_url, model, messages,
-            method="complete_stream",
-            options=options, format_schema=format_schema, tools=tools,
-            tool_choice=tool_choice, seed=seed, stop=stop, reasoning=reasoning,
-            output_cap=output_cap, model_info=model_info, profile=VLLM_PROFILE,
-        )
-        yield from stream_template(
-            provider_key=self.provider_key,
-            method="complete_stream",
-            messages=messages,
-            hooks=StreamHooks(
-                open_stream=lambda: self._transport.client().stream(
-                    "POST", url, json=payload, headers=self._headers(),
-                    timeout=build_stream_timeout(self.stream_connect_timeout, self.stream_timeout),
-                ),
-                http_error=stream_http_error(self, model, options),
-                events=lambda resp: iter_sse_lines(
-                    resp, provider_key=self.provider_key),
-                step_fn=lambda line: _openai_stream_step(
-                    line,
-                    profile=VLLM_PROFILE,
-                    state=state,
-                    partialjson_module=partialjson,
-                    provider_key=self.provider_key,
-                    include_reasoning=include_reasoning,
-                    reasoning_declared=reasoning_declared,
-                ),
-                stop_after=lambda: state["lifecycle"].clean_exit,
-                lifecycle=state["lifecycle"],
-                final_chunk_fn=lambda: _openai_stream_final(state, partialjson),
-            ),
-        )
+    def _stream_prepare_kwargs(
+        self, request: "CompletionRequest", handle: Any,
+    ) -> dict[str, Any]:
+        """The serving profile rides the stream payload build."""
+        return {"profile": VLLM_PROFILE}
 
-    async def acomplete_stream(self, request: "CompletionRequest") -> AsyncGenerator[StreamChunk, None]:
-        """Async streaming version of :meth:`complete_stream`."""
-        model = request.model
-        messages = request.messages
-        options = request.options
-        format_schema = request.format_schema
-        tools = request.tools
-        tool_choice = request.tool_choice
-        seed = request.seed
-        stop = request.stop
-        reasoning = request.reasoning
-        include_reasoning = request.include_reasoning
-        output_cap = request.output_cap
-        model_info = request.model_info
-        _check_include_reasoning(model, include_reasoning)
-        reasoning_declared = _reasoning_declared(model)
-        (partialjson, payload, url, state) = _openai_stream_prepare(
-            self.provider_key, self.base_url, model, messages,
-            method="acomplete_stream",
-            options=options, format_schema=format_schema, tools=tools,
-            tool_choice=tool_choice, seed=seed, stop=stop, reasoning=reasoning,
-            output_cap=output_cap, model_info=model_info, profile=VLLM_PROFILE,
-        )
-        async for chunk in astream_template(
-            provider_key=self.provider_key,
-            method="acomplete_stream",
-            messages=messages,
-            hooks=StreamHooks(
-                open_stream=lambda: self._transport.async_client().stream(
-                    "POST", url, json=payload, headers=self._headers(),
-                    timeout=build_stream_timeout(self.stream_connect_timeout, self.stream_timeout),
-                ),
-                http_error=stream_http_error(self, model, options),
-                events=lambda resp: aiter_sse_lines(
-                    resp, provider_key=self.provider_key),
-                step_fn=lambda line: _openai_stream_step(
-                    line,
-                    profile=VLLM_PROFILE,
-                    state=state,
-                    partialjson_module=partialjson,
-                    provider_key=self.provider_key,
-                    include_reasoning=include_reasoning,
-                    reasoning_declared=reasoning_declared,
-                ),
-                stop_after=lambda: state["lifecycle"].clean_exit,
-                lifecycle=state["lifecycle"],
-                final_chunk_fn=lambda: _openai_stream_final(state, partialjson),
-            ),
-        ):
-            yield chunk
-
+    def _stream_step_kwargs(
+        self, request: "CompletionRequest", handle: Any,
+    ) -> dict[str, Any]:
+        """The reasoning extraction faces: the profile, the strip
+        law's include flag, and the per-model declaration."""
+        return {
+            "profile": VLLM_PROFILE,
+            "include_reasoning": request.include_reasoning,
+            "reasoning_declared": _reasoning_declared(request.model),
+        }
     # -- list_models ----------------------------------------------------
 
     def list_models_full(self) -> "list[ModelInfo]":
         """Full model metadata, built as live-sourced PARTIAL rows.
 
         Each entry translates through the openai translate into a
-        partial row off the API's own fields; an entry carrying a
-        positive integer ``max_model_len`` (the SERVING truth:
-        actual ``--max-model-len`` + rope scaling at boot) gets its
-        context window set and is tagged live-served -- source
-        ``SOURCE_LIVE`` + the fetch timestamp, so a consumer can
-        tell serving truth from bundle truth by the structured
-        fields.
+        partial row off the API's own fields; every entry stamps
+        live-served -- source ``SOURCE_LIVE`` + the fetch
+        timestamp (the live-source fact is unconditional -- it is
+        not conditional on one optional field's presence) -- and
+        an entry carrying a positive integer ``max_model_len``
+        (the SERVING truth: actual ``--max-model-len`` + rope
+        scaling at boot) additionally gets its context window
+        set, so a consumer can tell serving truth from bundle
+        truth by the structured fields.
         Bundling is NOT this listing's job: ``compose()`` /
         ``resolve()`` -- not the listing -- overlays these partials
         on the bundled row (the claims ladder's composition half).
@@ -395,7 +249,6 @@ class VllmProvider(OpenAIProvider):
         wire said: no bundled display name, caps, or output limit
         ride along.
         """
-        from llmkit.errors import LLMKitProviderError
         from llmkit.models import translate_openai_entry
 
         cached = self._private_cached_models()

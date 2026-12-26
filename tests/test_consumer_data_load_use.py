@@ -57,6 +57,9 @@ def test_consumer_data_loads_and_serves_the_retired_id(tmp_path) -> None:
         default_provider="mock",
         default_model="mock/test",
         model_data_files={"openai": [path]},
+        # Containment by default: the absolute path rides under the
+        # declared root (confine_model_data=False is the opt-out).
+        model_data_dir=str(tmp_path),
     )
     client = LLMClient(config=cfg)
     consumer = client._consumer_data.get("openai")

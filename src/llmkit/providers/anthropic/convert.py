@@ -450,20 +450,23 @@ def _messages_to_anthropic(
 
 def _thinking_budget_fields(
     thinking: Any, model: str, effort_cfg: dict[str, Any] | None,
-    source: str,
+    source: str, options_face: bool = False,
 ) -> tuple[int, dict[str, Any] | None]:
     """Validate a thinking wire shape and return (budget_floor, effort_cfg).
 
     One home for the shape and budget gates both thinking spellings
     ride: a non-dict shape refuses ``LLMKitRequestError`` labeled with
     its source; an ``enabled`` block without ``budget_tokens`` or with
-    a non-positive non-integer one refuses ``LLMKitConfigurationError``
-    (``source`` names the surface -- a resolver row face or the
-    caller's hand-set options); any other dict type rides ungated
-    (adaptive/effort blocks carry no budget). The budget drives a
-    wire-visible ``max_tokens`` lift, which is why both spellings take
-    the same gates. ``effort_cfg`` stays the reasoning path's
-    output_config (None on the options spelling).
+    a non-positive non-integer one refuses typed per face -- the
+    caller's hand-set options spell a bad per-call option value
+    (``LLMKitRequestError``, the library's Request-vs-Configuration
+    taxonomy), a resolver row spells a setup-grade row defect
+    (``LLMKitConfigurationError``). ``options_face`` names the calling
+    surface; ``source`` still names the wire home. Any other dict type
+    rides ungated (adaptive/effort blocks carry no budget). The budget
+    drives a wire-visible ``max_tokens`` lift, which is why both
+    spellings take the same gates. ``effort_cfg`` stays the reasoning
+    path's output_config (None on the options spelling).
     """
     if thinking is None:
         return 0, effort_cfg
@@ -473,16 +476,17 @@ def _thinking_budget_fields(
             f"{type(thinking).__name__}")
     if thinking.get("type") != "enabled":
         return 0, effort_cfg
+    _bad_budget = LLMKitRequestError if options_face else LLMKitConfigurationError
     try:
         _budget = thinking["budget_tokens"]
     except KeyError as e:
-        raise LLMKitConfigurationError(
+        raise _bad_budget(
             f"anthropic thinking block on {source} is type \"enabled\" "
             f"but omits budget_tokens; {model!r} rides it with a "
             "lifted max_tokens (budget_tokens is required)"
         ) from e
     if isinstance(_budget, bool) or not isinstance(_budget, int) or _budget <= 0:
-        raise LLMKitConfigurationError(
+        raise _bad_budget(
             f"anthropic thinking budget_tokens on {source} must be a "
             f"positive whole number; got {_budget!r}")
     return _budget, effort_cfg
@@ -617,11 +621,13 @@ def _build_chat_payload(
         budget_floor, effort_cfg = _thinking_budget_fields(
             thinking, model, effort_cfg, "resolver row")
     else:
-        # An options-spelled thinking takes the same gates the
-        # resolver-resolved spelling does; validation lives in the
-        # helper (the resolver never runs on this path).
+        # An options-spelled thinking takes the same shape gates the
+        # resolver-resolved spelling does, but its face is the
+        # caller's hand: a bad budget there is a per-call option
+        # value (LLMKitRequestError, not a configuration failure).
         budget_floor, effort_cfg = _thinking_budget_fields(
-            thinking, model, effort_cfg, "options['thinking']")
+            thinking, model, effort_cfg, "options['thinking']",
+            options_face=True)
     if budget_floor:
         # The API requires max_tokens > budget_tokens and refuses a max_tokens above the model's
         # output limit (HTTP 400, live-proven). A caller-set max_tokens at or below the budget is

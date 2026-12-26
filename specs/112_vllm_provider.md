@@ -31,10 +31,14 @@ overlay.
 ## Purpose
 
 One provider (`vllm`), serving vLLM's OpenAI-compatible
-chat/completions wire. The wire machinery is inherited whole from
-the OpenAI provider; the subclass
-exists for three behaviors the vLLM server has that the real
-OpenAI wire does not:
+chat/completions wire. The chat bodies are the FAMILY's: the
+subclass rides the declared hook seams (`_chat_callables`,
+`_reasoning_face`, `_chat_response_post_face`,
+`_chunk_final_face`, `_stream_prepare_kwargs`,
+`_stream_step_kwargs` -- spec 115's family law) and carries no
+body copies; the family-bodies pin flags a body copy at its
+def line. It exists for three behaviors the vLLM server
+has that the real OpenAI wire does not:
 
 1. **Discovery richness:** vLLM's `GET /v1/models` emits
    `max_model_len` per entry (the serving truth: the actual
@@ -101,17 +105,21 @@ same case.
 ### The inheritance cut
 
 `VllmProvider(OpenAIProvider)`. The four completion methods
-(complete/acomplete/complete_stream/acomplete_stream) are each
-overridden (the include_reasoning guard plus the vllm parse face;
-see the Overridden list below -- the vLLM wire runs the OpenAI
-payload under its own provider identity). Inherited unchanged:
-embed/aembed, transports, headers, payload builders, retry/error mapping, normalized reasoning
+ride the base bodies through the declared hook seams (spec 115's
+family law; the include_reasoning guard and the vllm parse face
+ride the hooks -- the vLLM wire runs the OpenAI payload under its
+own provider identity). Inherited unchanged:
+embed/aembed, transports, headers, the payload-builder bodies (the
+dispatch specializes through `_chat_callables`), retry/error mapping, normalized reasoning
 resolution (off/on/max -> `chat_template_kwargs`
 natives as ordinary schema-4 row fields on the vllm model
 rows; resolve_reasoning reads the CLIENT-RESOLVED row only, so
 resolution never crosses into openai's).
 
-Overridden -- five items, nothing else:
+Overridden -- the identities below plus the six hook seams
+(`_chat_callables`, `_reasoning_face`, `_chat_response_post_face`,
+`_chunk_final_face`, `_stream_prepare_kwargs`,
+`_stream_step_kwargs` -- spec 115's family law); nothing else:
 
 1. `provider_key = "vllm"`; `ProviderCapabilities(reasoning=True,
    reasoning_text=True, supports_model_list=True)` -- the cached list
@@ -292,9 +300,10 @@ sites swept together, one pass, the fold home):
    behavior one wire has; the canonical-key schema pin would
    also fail it (invented key).
 4. **Generic `openai_compat` provider**: rejected per the
-   no-speculation ruling (2026-10-23 08:45) -- a second real
+   no-speculation ruling -- a second real
    case does not exist; when one does, the subclass pattern
-   repeats per server family.
+   repeats per server family, riding the declared hook seams
+   (the family-bodies audit pin guards the pattern).
 
 ## Out of scope
 
@@ -356,12 +365,9 @@ table +2 rows, 020 import block) ride the same commit.
    b. thinking-off returns None (honest absence);
    c. `list_models_full` shows context_window 524288 from
       `max_model_len`;
-   d. the consumer harness's actual thinking-on turn (its
-      drive-test ruling) completes without refusal -- the decoded
-      second error's cure, proven in place.
-3. Version bump chain (1.0.0rc2 -> next rc) with the
-   kid's freeze-pin flag; his route re-point to
-   `vllm/qbb-3.8-27b` on the operator's signal, not before.
+   d. the consumer harness's actual thinking-on turn completes
+      without refusal.
+
 
 ## See also
 

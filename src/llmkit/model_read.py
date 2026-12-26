@@ -163,8 +163,7 @@ def _parse_pricing_steps(
     dates strictly ASCENDING (string compare on validated
     YYYY-MM-DD is date compare); rates nonnegative finite;
     ``input``+``output`` ride the base block when absent (a step is
-    a patch: the docstring law vs compute_cost's fallback made the
-    old full-request requirement dead); a step may carry its own
+    a patch); a step may carry its own
     ``tiers`` (the same tier law, namespaced under this step).
     """
     if not isinstance(raw_steps, list) or not raw_steps:
@@ -196,9 +195,7 @@ def _parse_pricing_steps(
         inp = row.get("input_per_million")
         outp = row.get("output_per_million")
         # A step is a patch (the PricingStep docstring law): absent
-        # primary rates inherit the base block -- compute_cost's own
-        # fallback already substitutes when the step's fields are
-        # None, so a parser-level refusal made that inheritance dead.
+        # primary rates inherit the base block.
         # _check_rates still bounds every PRESENT rate nonnegative
         # finite (None = unset, legal).
         _check_rates(
@@ -476,7 +473,8 @@ def _parse_defaults(
     if not isinstance(raw_defaults, dict):
         raise ValueError(
             f"'defaults' is missing or not a dict for "
-            f"{provider} (required in schema 2)"
+            f"{provider} (required in bundled files; "
+            "a consumer file may omit it)"
         )
     defaults: dict[str, bool] = {}
     for k, v in raw_defaults.items():
@@ -569,22 +567,28 @@ def _parse_error_taxonomy(raw: dict[str, Any], provider: str) -> tuple[frozenset
             raise _err
         raw_codes = raw_taxonomy.get("billing_codes", [])
         if not isinstance(raw_codes, list) or not all(
-            isinstance(c, str) and c for c in raw_codes
+            isinstance(c, str) and c.strip() for c in raw_codes
         ):
             raise ValueError(
                 "error_taxonomy.billing_codes must be a "
-                f"list of non-empty strings for {provider}"
+                f"list of non-blank strings for {provider}"
             )
-        billing_codes = frozenset(c.lower() for c in raw_codes)
+        # The boundary normalizes both sides: the probe lowercases and
+        # strips (is_billing_signal), so the vocabulary must arrive
+        # spaced-out clean or the exact match lies.
+        billing_codes = frozenset(c.strip().lower() for c in raw_codes)
         raw_phrases = raw_taxonomy.get("billing_phrases", [])
         if not isinstance(raw_phrases, list) or not all(
-            isinstance(p, str) and p for p in raw_phrases
+            isinstance(p, str) and p.strip() for p in raw_phrases
         ):
             raise ValueError(
                 "error_taxonomy.billing_phrases must be a "
-                f"list of non-empty strings for {provider}"
+                f"list of non-blank strings for {provider}"
             )
-        billing_phrases = tuple(p.lower() for p in raw_phrases)
+        # An empty phrase matches every message (``in`` is always
+        # true): the strip runs before the non-blank gate above so a
+        # padded blank can never ride through as a universal match.
+        billing_phrases = tuple(p.strip().lower() for p in raw_phrases)
     return (billing_codes, billing_phrases)
 
 
@@ -626,6 +630,11 @@ def _parse_reasoning(raw: dict[str, Any], provider: str) -> dict[str, Any] | Non
             ):
                 raise ValueError(
                     f"{pw}.{lvl} needs a 'native' dict and a bool 'exact'")
+        if "budget" in prof and not isinstance(prof["budget"], bool):
+            # The budget face is an offer flag (the shipped rows carry
+            # booleans); reasoning.py reads it truthily, so a stray
+            # non-bool would silently declare budget_tokens offered.
+            raise ValueError(f"{pw}.budget must be a boolean offer flag")
         lv = prof.get("levels", [])
         if not isinstance(lv, list) or not all(isinstance(x, str) for x in lv):
             raise ValueError(f"{pw}.levels must be a list of strings")
@@ -647,6 +656,13 @@ def _check_profile_refs(
     provider: str,
     extra_profile_names_fn: "Callable[[], frozenset[str]] | None" = None,
 ) -> None:
+    """The load-time reasoning_profile reference guard (spec 050).
+
+    Every row's ``reasoning_profile`` must name a profile declared by its
+    file's reasoning block, or a SHIPPED profile the runtime face can
+    supply (a consumer row may reference the shipped block without
+    embedding it). Unknown names raise ``ValueError``.
+    """
     names = set((reasoning or {}).get("profiles", {}))
     # The shipped-profile face (spec 050, consumer data), lazily: a
     # consumer row may reference a SHIPPED profile without embedding

@@ -428,12 +428,16 @@ def _fix_trailing_comma(text: str) -> str:
 
 def _parses_dict(s: str) -> dict[str, Any] | None:
     try:
-        obj = json.loads(s)
-    except (ValueError, RecursionError):
+        obj = decode_first_object(s)
+    except (json.JSONDecodeError, ValueError, RecursionError):
         # Deep nesting is a refuse-None face, never a crash: this
         # read is the try-parse rung's probe, not the boundary.
+        # decode_first_object is the composition door's own decoder:
+        # its trailing-junk tolerance matches the clean path's, so
+        # trailing prose can never push a clean object into the
+        # ladder.
         return None
-    return obj if isinstance(obj, dict) else None
+    return obj
 
 def repair_json(text: str) -> tuple[dict[str, Any], list[str]] | None:
     """THE COMPOSITION DOOR: try-parse, then the rungs in order, re-parsing

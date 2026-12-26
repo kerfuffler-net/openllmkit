@@ -29,6 +29,8 @@ from llmkit import (
     Role,
     TextBlock,
     ImageBlock,
+    AudioBlock,
+    MediaBlock,
     ToolUseBlock,
     ToolResultBlock,
     ContentBlock,
@@ -41,8 +43,12 @@ from llmkit import (
     # Capability vocabulary (canonical ModelInfo.capabilities keys)
     COMPLETE_CAPABILITY,    # capability key
     EMBED_CAPABILITY,       # capability key
-    SPEAK_CAPABILITY,       # local synthesis
     TRANSCRIBE_CAPABILITY,  # transcription capability
+    IMAGE_GENERATION_CAPABILITY,  # generated images on the response face (spec 117)
+    AUDIO_GENERATION_CAPABILITY,  # generated audio/music on the response face (the music door)
+    # The speak task's own vocabulary (not a caps key; CAPABILITY_FIELDS
+    # carries "audio_speak" -- the speak door's caps row)
+    SPEAK_CAPABILITY,       # local synthesis
     # Env-var name constants (re-exported for CLI-layer import)
     LLMKIT_PROVIDER,        # "LLMKIT_PROVIDER" single source of truth
     LLMKIT_MODEL,           # "LLMKIT_MODEL"
@@ -71,7 +77,7 @@ from llmkit import (
 
 For model-metadata helpers (translators, capability rendering),
 import from `llmkit.models`. `ModelInfo` and `CAPABILITY_FIELDS`
-live canonically in `llmkit.model_info` (import them from there,
+live in `llmkit.model_info` (the sealed public face; the definitions live canonically in `llmkit.model_info_parse`, the zero-import leaf -- both import paths serve the same objects,
 or use the root re-export of `ModelInfo` above); `llmkit.models`
 exports only the helpers below and does NOT re-export
 `ModelInfo`/`CAPABILITY_FIELDS`:
@@ -101,16 +107,18 @@ client = LLMClient(ClientConfig.from_env())
 `LLMClient` is safe to use concurrently from multiple threads
 on the same instance. The contract:
 
-- `complete()`, `complete_stream()`, `embed()`,
+- `complete()`, `complete_stream()`, `embed()`, `generate_image()`,
   `list_models()`, `list_models_full()`, `ping()` are all
-  safe to call concurrently. The provider's underlying
+  safe to call concurrently (`generate_image` rides the networked
+  completion machinery). The provider's underlying
   `httpx.Client` is shared and is thread-safe by httpx's
   design contract.
 - `embed_images()`, `transcribe()`, and `speak()` resolve
-  through the same client machinery as `embed()`; the local
-  routes are deterministic, retry-free, and usage-free, and add
-  no client-side lock beyond that machinery -- the execution's
-  own concurrency face is the onnx provider's.
+  through the same client machinery as `embed()`. The onnx
+  routes are deterministic, retry-free, and usage-free; the
+  gemini media doors ride the network (one typed wire call, the
+  engine's no-retry lane kept). Each provider's own docstring
+  names its face.
 - The CLIENT owns the resolved-row cache and
   its single-flight lock. Providers keep only
   transport-level memoization and per-instance runtime state
@@ -179,6 +187,7 @@ class LLMClient:  # constructor lives on ClientMixin (llmkit.client.base)
         max_audio_bytes: int | None = _UNSET,
         max_message_bytes: int | None = _UNSET,
         model_data_dir: str | None = _UNSET,
+        confine_model_data: bool | None = _UNSET,
     ): ...
 
     def complete(
@@ -241,7 +250,7 @@ class LLMClient:  # constructor lives on ClientMixin (llmkit.client.base)
         self,
         audio: bytes | list[bytes],           # raw audio; oversize -> LLMKitRequestTooLargeError
         *,
-        model: str | None = None,             # "onnx/<model-id>"
+        model: str | None = None,             # provider-generic (onnx, gemini)
         language: str | None = None,
     ) -> TranscriptionResult | list[TranscriptionResult]: ...
 
@@ -249,12 +258,24 @@ class LLMClient:  # constructor lives on ClientMixin (llmkit.client.base)
         self,
         text: str,
         *,
-        model: str | None = None,             # "onnx/<model-id>" (task: "synthesis")
+        model: str | None = None,             # provider-generic (onnx, gemini)
         speed: float | None = None,           # 1.0 = native pace; 2.0 = twice as slow
         volume: float | None = None,          # 1.0 = native loudness
         sentence_pause_s: float | None = None,
         comma_pause_s: float | None = None,   # silence at commas
+        voice: str | None = None,             # selectable voice (fixed-voice engines refuse typed)
     ) -> SynthesisResult: ...                 # WAV bytes (RIFF/PCM)
+
+    def generate_image(
+        self,
+        text: str,                            # the generation prompt
+        *,
+        model: str | None = None,             # must declare image_output
+        options: dict | None = None,          # the provider's known option set; unknown keys refuse typed
+        retries: int | None = None,           # completion-family retry overrides
+        retry_budget: float | None = None,
+        retry_backoff: float | None = None,
+    ) -> ChatResponse: ...                    # generated media on .media
 
     def list_models(self, provider: str | None = None) -> list[str]: ...
 
@@ -307,6 +328,11 @@ class ImageBlock:
     media_type: str = "image/png"
 
 @dataclass
+class AudioBlock:
+    data: bytes
+    media_type: str = "audio/wav"
+
+@dataclass
 class ToolUseBlock:           # assistant's tool calls
     id: str
     name: str
@@ -319,7 +345,7 @@ class ToolResultBlock:        # tool results
     content: str
     is_error: bool = False
 
-ContentBlock = TextBlock | ImageBlock | ToolUseBlock | ToolResultBlock
+ContentBlock = TextBlock | ImageBlock | AudioBlock | ToolUseBlock | ToolResultBlock
 
 @dataclass
 class Message:
@@ -350,7 +376,15 @@ provider resolution:
   multi-turn histories.
 - Tool-call graph: call ids are unique within one assistant turn, and
   every `ToolResultBlock` must match a preceding open `ToolUseBlock`
-  by id (results arrive only after their call).
+  by id (results arrive only after their call); every open call must
+  CLOSE -- a history that ends with an unanswered `ToolUseBlock`
+  refuses typed (cross-turn id reuse is legal: matching is per-turn).
+- Additional boundary refusals the shipped validator enforces:
+  empty string or empty list content refuses for every role;
+  placement is typed -- a `ToolResultBlock` is legal only in
+  `Role.TOOL`, a `ToolUseBlock` only in `Role.ASSISTANT`;
+  `Role.SYSTEM` content is TextBlock-only; media blocks carry
+  `bytes` data plus a `media_type` string.
 - `ToolUseBlock.input`/`.provider_data`, `Tool.parameters`, and
   `Tool.provider_options` must carry string keys at every level and be
   JSON-serializable (the wire dumps each verbatim).
@@ -366,18 +400,18 @@ class ChatResponse:
     provider: str = ""                        # provider key
     usage: dict | None = None                 # canonical keys: types.CANONICAL_USAGE_KEYS (input_tokens, output_tokens, cached_input_tokens, cache_creation_input_tokens, reasoning_tokens)
     finish_reason: str | None = None
-    tool_calls: list[ToolCall] = field(default_factory=list)  # tool calling; graph invariants above
     reasoning: str | None = None              # thinking text, where the provider returns it
     reasoning_info: ReasoningInfo | None = None  # set only when a reasoning level was requested
+    tool_calls: list[ToolCall] = field(default_factory=list)  # tool calling; graph invariants above
     stop_details: dict | None = None          # provider-native stop details beside finish_reason (refusal category/explanation; None where the provider reports none)
+    media: list[MediaBlock] = field(default_factory=list)  # generated media (spec 117); empty = the turn carried none
 ```
 
 `ReasoningInfo` (frozen dataclass, `llmkit.types`): `requested` (the caller's
 level: "off"/"on"/"max" or the dict form), `native` (the provider-native
 setting actually sent), `exact` (False when the level was DEGRADED, e.g. "off"
 on a model that cannot disable thinking), `rung` (the resolved row's provenance:
-live / bundled-exact / consumer-exact / bundled-family /
-consumer-family / `defaults`; for reasoning, the provider's
+live / bundled-exact / consumer-exact / bundled-family / consumer-family / `defaults`, or `provider` when the fallback is the provider's own declared default profile), for reasoning, the provider's
 declared default profile is the fallback),
 `tokens` (provider-reported reasoning
 token count, None when not reported). Streaming: the FINAL,
@@ -448,7 +482,8 @@ read is never invisible.
 
 `parse_json(text)` (module `llmkit.json_parse`) runs the whole salvage ladder (strip fence, decode, salvage,
 repair) and returns `ParsedJson(data, steps)`: `steps` names every ladder step that fired (empty when the text
-parsed clean), so a repair is never invisible. Dict only: a top-level array or scalar raises `LLMKitJsonError`,
+parsed clean), so a repair is never invisible. A strict mode refuses the ladder entirely
+(`strict=True`: only a clean in-line JSON object passes -- no fence stripped, no prose skipped, no repair rung). Dict only: a top-level array or scalar raises `LLMKitJsonError`,
 as does hopeless text (`.rungs` = what was tried, `.diagnosis` = why it failed). Consumers that own their own
 policy compose from the granular functions in `llmkit.json_repair` (`strip_fence`, `decode_first_object`,
 `salvage_object`, `repair_json`, `diagnose_json`), which stay public there.
@@ -508,13 +543,13 @@ for chunk in stream:
 class StreamChunk:
     text: str = ""                            # incremental text delta
     raw: dict = field(default_factory=dict)   # provider-native event
-    finish_reason: str | None = None          # set on the FINAL chunk
+    finish_reason: str | None = None          # terminal chunk, when a reason was reported (None on the truncated marker)
     usage: dict | None = None                 # set on the FINAL chunk, if reported
     tool_calls: list[ToolCall] = field(default_factory=list)
-    truncated: bool = False                   # set if the stream was cut mid-flight
+    truncated: bool = False                   # the stream cut without its terminator; never beside a finish_reason
     final: bool = False                      # set on the terminal chunk (natural stream end)
-    reasoning: str | None = None             # thinking delta (Ollama today); set only
-                                             # when the caller asked for include_reasoning
+    reasoning: str | None = None             # thinking delta (Ollama today); carried whenever
+                                             # include_reasoning is not False (None preserves)
     reasoning_info: ReasoningInfo | None = None  # stamped on the FINAL, non-truncated
                                                  # chunk of a stream opened with a reasoning
                                                  # level; None everywhere else
@@ -527,13 +562,17 @@ class StreamChunk:
 re-send. The caller accumulates: ``full = "".join(c.text for c in stream)``.
 
 `finish_reason` is `None` for all but the final chunk. The final
-chunk always has `finish_reason` set, normalized across providers
-to one vocabulary: `"stop"` | `"length"` |
-`"tool_calls"` | `"content_filter"`. The provider-native value stays
+chunk carries ``finish_reason`` when a terminator frame reported
+one, normalized across providers to one vocabulary: `"stop"` |
+`"length"` | `"tool_calls"` | `"content_filter"`; the truncated
+marker and a ``[DONE]`` whose frames never carried a reason arrive
+as `final=True` with `finish_reason=None`. The provider-native value stays
 in `raw`. Gemini and Ollama report a plain stop even on a tool turn,
 so a response carrying tool calls normalizes to `"tool_calls"`; an
-unknown native value raises `LLMKitProviderError` (no silent
-pass-through). Provider-by-provider
+unknown native value raises `LLMKitProviderError` carrying the raw
+value (``raw_finish_reason``; no silent pass-through) — a provider
+that shipped new vocabulary registers it at runtime with
+`llmkit.finish_reason.register_native`. Provider-by-provider
 notes on `usage` reporting (`output_tokens` is always the billed
 total, `reasoning_tokens` the thinking subset):
 
@@ -578,9 +617,10 @@ tool calls, citations).
 `httpx.AsyncClient` for the async path). Sync codebases that adopt
 the library work as-is. An async surface (`AsyncLLMClient` with
 `acomplete`, `acomplete_stream`, `aembed`, `aembed_images`,
-`atranscribe`) provides
-the same shape (deterministic local calls on the ONNX routes, no
-retry loop by design). The
+`atranscribe`, `aspeak`, `agenerate_image`) provides
+the same shape (`agenerate_image` rides the networked, retried
+completion machinery; the ONNX routes are deterministic local
+calls, no retry loop by design). The
 blocking `list_models` / `list_models_full` / `ping` /
 `resolve_model_info` live on the sync client only (`SyncIOMixin`).
 `AsyncLLMClient` (`AsyncIOMixin`) carries worker-thread async twins
@@ -707,7 +747,7 @@ class ToolCall:
     name: str                                # tool name
     arguments: dict = field(default_factory=dict)  # parsed from JSON; an empty dict on a call with no arguments
     provider_data: dict | None = None        # vendor data to echo back on the next turn (Gemini 3 thoughtSignature); None elsewhere
-    truncated: bool = False                  # the stream ended without its natural termination event (server stall, network cut); False on every clean call
+    truncated: bool = False                  # abnormal end: cut mid-flight, or a length-finish flush; False on every clean call
 
 @dataclass
 class ToolResultBlock:
@@ -853,7 +893,8 @@ A chunk's ``tool_calls`` is a list. The library buffers
 internal state and emits a chunk with ``tool_calls`` only
 when a tool call is **complete**:
 
-- **Anthropic:** complete on ``content_block_stop``.
+- **Anthropic:** buffered through ``content_block_stop``,
+  emitted on the ``message_stop`` final chunk.
 - **OpenAI:** complete on the ``[DONE]`` terminator (NOT
   on the ``finish_reason: "tool_calls"`` chunk; the
   buffered tool calls are flushed at the end of the
@@ -865,9 +906,10 @@ In between, no ``tool_calls`` are emitted; the caller doesn't
 see partial JSON or know a tool is in flight. This is the
 buffer-and-emit-complete strategy.
 
-The final chunk of a streaming-with-tools response carries
-the same ``finish_reason`` and ``usage`` as a non-streaming
-response. After the final chunk, the caller inspects
+On a naturally-terminated stream, the final chunk carries the
+same ``finish_reason`` as a non-streaming response (``usage``
+where reported); the ``truncated`` contract covers the cut
+faces. After the final chunk, the caller inspects
 ``stream.tool_calls`` (the last chunk's list) to discover all
 tool calls the model emitted in this turn.
 
@@ -933,10 +975,10 @@ from the call itself, before iteration. Mid-stream errors
 with an error on OpenAI) raise from the iterator. The
 caller catches them like any other iteration error.
 
-A successful stream always ends with a chunk that has
-``finish_reason`` set. If the model emits a tool call but
-the stream is cut off before ``message_stop`` (Anthropic)
-or ``[DONE]`` (OpenAI), the partial tool call is NOT
-dropped. Instead, the library flushes any buffered tool
-calls on the terminating ``truncated=True`` chunk
-(the ``truncated`` contract).
+A normally-terminated stream ends with a final chunk carrying
+``finish_reason`` when a terminator frame reported one. If the
+model emits a tool call but the stream is cut off before
+``message_stop`` (Anthropic) or ``[DONE]`` (OpenAI), the partial
+tool call is NOT dropped. Instead, the library flushes any
+buffered tool calls on the terminating ``truncated=True`` chunk
+(``finish_reason=None``; the ``truncated`` contract).

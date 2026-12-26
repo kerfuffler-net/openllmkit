@@ -188,7 +188,7 @@ class TestSharedWalker:
             inj(node)
 
 
-# -- spec 105 / D1: Anthropic fail-loud validator ---------------------
+# -- spec 105: Anthropic fail-loud validator ---------------------
 
 
 class TestAnthropicValidator:

@@ -56,7 +56,12 @@ def test_block_comment_is_removed():
 
 
 def test_comment_markers_inside_strings_survive():
-    assert _r('{"u": "http://x/y", "v": "/* no */"} // tail') == ({"u": "http://x/y", "v": "/* no */"}, ["comments"])
+    # A clean object with trailing comment junk parses through the
+    # same trailing-junk tolerance the clean path grants (the
+    # composition door's probe matches decode_first_object): no rung
+    # fires; the string-embedded markers were never the ladder's to
+    # touch.
+    assert _r('{"u": "http://x/y", "v": "/* no */"} // tail') == ({"u": "http://x/y", "v": "/* no */"}, [])
 
 
 def test_an_unterminated_block_comment_refuses():

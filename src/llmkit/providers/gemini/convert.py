@@ -14,7 +14,7 @@ from typing import Any
 
 from llmkit.option_types import validate_option_types
 from llmkit.errors import LLMKitNotSupportedError, LLMKitRequestError
-from llmkit.messages import ImageBlock, Message, Role, TextBlock, ToolResultBlock, ToolUseBlock
+from llmkit.messages import AudioBlock, ImageBlock, Message, Role, TextBlock, ToolResultBlock, ToolUseBlock
 from llmkit.output_cap import default_output_cap, output_cap_for
 from llmkit.reasoning import resolve_reasoning
 from llmkit.types import ResponseSchema, Tool, ToolChoice
@@ -58,6 +58,14 @@ def _block_to_part(block: Any, tool_name_map: dict[str, str] | None = None) -> d
     if isinstance(block, TextBlock):
         return {"text": block.text}
     if isinstance(block, ImageBlock):
+        b64 = base64.b64encode(block.data).decode("ascii")
+        return {
+            "inlineData": {
+                "mimeType": block.media_type,
+                "data": b64,
+            }
+        }
+    if isinstance(block, AudioBlock):
         b64 = base64.b64encode(block.data).decode("ascii")
         return {
             "inlineData": {
@@ -259,10 +267,20 @@ def _tool_choice_mode_config(mode: str, name: str | None) -> dict[str, Any]:
 # typed -- stripping them would silently change what the schema means.
 _GEMINI_TOOL_STRIP_KEYS = frozenset({
     "additionalProperties", "patternProperties",
-    "$schema", "$ref", "definitions", "unevaluatedProperties",
+    "$schema", "$ref", "definitions", "$defs",
+    "unevaluatedProperties",
 })
 _GEMINI_TOOL_COMPOSITION_KEYS = frozenset({
     "allOf", "anyOf", "oneOf", "not", "if", "then", "else",
+    "dependentSchemas",
+})
+
+# Data-value keys are VALUES, not schemas: ``const``/``default``/
+# ``examples`` carry literal data (examples may be a list of any
+# shape) and ride verbatim -- walking them as schemas would refuse a
+# legal schema for a composition-shaped default.
+_GEMINI_DATA_VALUE_KEYS = frozenset({
+    "const", "default", "examples",
 })
 
 # The schema walk is depth-bounded like the message payload walk
@@ -284,7 +302,14 @@ def _sanitize_gemini_schema(schema: Any, _depth: int = 0) -> Any:
     Gemini cannot express them and a stripped composition key
     silently changes what the schema means. Supported keys ride
     whole (type/properties/required/enum/items/format/description
-    survive: the rich-shape pin)."""
+    survive: the rich-shape pin). The ``properties`` value is a NAME
+    map, not a schema object: its item KEYS are property names (a
+    parameter named ``additionalProperties`` or ``oneOf`` rides the
+    wire) and ride verbatim; each item's VALUE walks as a schema and
+    faces the full strip/compose law. Data-value keys
+    (``const``/``default``/``examples``) are VALUES, not schemas --
+    they ride verbatim whatever their shape. The bound is unchanged:
+    the name-map walk spends one depth step per property level."""
     if _depth > _GEMINI_SCHEMA_WALK_MAX_DEPTH:
         raise LLMKitRequestError(
             "tool schema exceeds the schema walk depth "
@@ -307,7 +332,20 @@ def _sanitize_gemini_schema(schema: Any, _depth: int = 0) -> Any:
                 sorted(stripped),
             )
         return {
-            k: _sanitize_gemini_schema(v, _depth + 1)
+            k: (
+                # Data values ride verbatim (their shapes are not
+                # schemas); the ``properties`` NAME map walks item
+                # VALUES as schemas, item keys verbatim (names, not
+                # schema keywords).
+                v
+                if k in _GEMINI_DATA_VALUE_KEYS
+                else {
+                    name: _sanitize_gemini_schema(item, _depth + 1)
+                    for name, item in v.items()
+                }
+                if k == "properties" and isinstance(v, dict)
+                else _sanitize_gemini_schema(v, _depth + 1)
+            )
             for k, v in schema.items()
             if k not in _GEMINI_TOOL_STRIP_KEYS
         }

@@ -963,7 +963,7 @@ def test_builder_refuses_parallel_tool_call_conflicts() -> None:
 
 
 def test_builder_refuses_a_nondict_text_option() -> None:
-    with pytest.raises(LLMKitRequestError, match="must be an object"):
+    with pytest.raises(LLMKitRequestError, match="must be a dict"):
         _build_responses_payload("m", [], options={"text": "x"})
 
 
@@ -1213,3 +1213,118 @@ def test_caller_native_below_floor_lifts() -> None:
         "gpt-6.2-sol", [_msg(Role.USER, "hi")],
         options={"max_output_tokens": 20})
     assert payload["max_output_tokens"] == 20
+
+
+def test_non_mapping_options_refuse_typed():
+    from llmkit.providers.openai_responses.convert_responses import (
+        _build_responses_payload,
+    )
+    # A scalar options value is caller error: a string, an int, and a
+    # pair-list that would silently mimic a dict all refuse typed at
+    # the door.
+    for bad in ("stream=1", 42, ["max_tokens", 10]):
+        with pytest.raises(LLMKitRequestError, match="must be a dict"):
+            _build_responses_payload(
+                "gpt-6.2-sol", [_msg(Role.USER, "hi")], options=bad)
+
+
+def test_extended_usage_counts_integer_gated_typed():
+    from llmkit.providers.openai_responses.parse_responses import (
+        _responses_response_to_chat,
+    )
+    cases = [
+        ({"input_tokens": "7"}, "input_tokens"),
+        ({"input_tokens": False}, "input_tokens"),
+        ({"output_tokens": -2}, "output_tokens"),
+        ({"output_tokens_details": {"reasoning_tokens": "7"}},
+         "reasoning_tokens"),
+        ({"output_tokens_details": {"reasoning_tokens": True}},
+         "reasoning_tokens"),
+        ({"input_tokens_details": {"cached_tokens": -1}},
+         "cached_tokens"),
+    ]
+    for usage_raw, slot in cases:
+        resp = {"id": "r", "model": "m", "status": "completed",
+                "usage": {"input_tokens": 5, "output_tokens": 3,
+                          **usage_raw}}
+        with pytest.raises(LLMKitMalformedResponseError, match=slot):
+            _responses_response_to_chat(
+                "openai-responses", "stream", resp)
+    good = {"id": "r", "model": "m", "status": "completed",
+            "usage": {"input_tokens": 5, "output_tokens": 3,
+                      "output_tokens_details": {"reasoning_tokens": 1},
+                      "input_tokens_details": {"cached_tokens": 2}}}
+    result = _responses_response_to_chat(
+        "openai-responses", "stream", good)
+    assert result.usage["reasoning_tokens"] == 1
+    assert result.usage["cached_input_tokens"] == 2
+
+
+def test_stream_inline_args_seed_is_provisional():
+    # The inline seed is consumed ONLY when no delta ever arrives:
+    # a gateway that both inlines and streams never yields the
+    # concatenated double-emit -- its deltas supersede the seed (the
+    # done face still REPLACES both). The flush face (the call
+    # absent from the terminal output) is where the seed matters.
+    state = _new_stream_state()
+    _stream_step(state, _sse("response.output_item.added", item={
+        "type": "function_call", "id": "item_p", "call_id": "call_p",
+        "name": "get", "arguments": '{"a": 1}'}))
+    _stream_step(state, _sse("response.function_call_arguments.delta",
+                             item_id="item_p", delta='{"b": 2}'))
+    chunks = _stream_step(state, _sse("response.completed", response={
+        "id": "r", "status": "completed",
+        "output": [{"type": "message", "content": [
+            {"type": "output_text", "text": "ok"}]}]}))
+    calls = [c.tool_calls for c in chunks if c.tool_calls]
+    assert calls and calls[0][0].id == "call_p"
+    assert calls[0][0].arguments == {"b": 2}
+
+
+def test_stream_inline_only_seeds_the_arguments():
+    # An inliner that never streams: the seed IS the arguments on
+    # the same flush face (the tolerant flush stays honest).
+    state = _new_stream_state()
+    _stream_step(state, _sse("response.output_item.added", item={
+        "type": "function_call", "id": "item_q", "call_id": "call_q",
+        "name": "get", "arguments": '{"a": 1}'}))
+    chunks = _stream_step(state, _sse("response.completed", response={
+        "id": "r", "status": "completed",
+        "output": [{"type": "message", "content": [
+            {"type": "output_text", "text": "ok"}]}]}))
+    calls = [c.tool_calls for c in chunks if c.tool_calls]
+    assert calls and calls[0][0].id == "call_q"
+    assert calls[0][0].arguments == {"a": 1}
+
+
+def test_stream_truncated_flush_carries_the_inline_seed():
+    # The truncated marker's flush faces the same seed law: a call
+    # that only inlined (no deltas ever arrived) still yields its
+    # seeded arguments on the truncated chunk.
+    from llmkit.providers.openai_responses.sse_responses import (
+        _responses_stream_final,
+    )
+    state = _new_stream_state()
+    _stream_step(state, _sse("response.output_item.added", item={
+        "type": "function_call", "id": "item_s", "call_id": "call_s",
+        "name": "get", "arguments": '{"a": 1}'}))
+    chunk = _responses_stream_final(state)
+    assert chunk is not None and chunk.final and chunk.truncated
+    assert chunk.tool_calls[0].arguments == {"a": 1}
+
+
+def test_terminal_dispatch_reads_the_constant_behaviorally(
+    monkeypatch,
+):
+    # The load-bearing face, behaviorally: the dispatch reads the
+    # module's constant -- flipping its value retires the retired
+    # event from the terminal set (a comment can fake a source
+    # match; a flipped constant cannot).
+    from llmkit.providers.openai_responses import sse_responses as sse_mod
+
+    monkeypatch.setattr(
+        sse_mod, "_TERMINAL_EVENTS", ("response.completed",))
+    state = _new_stream_state()
+    chunks = _stream_step(state, _sse("response.incomplete", response={
+        "id": "r", "status": "incomplete", "output": []}))
+    assert chunks == []  # non-terminal under the flipped constant

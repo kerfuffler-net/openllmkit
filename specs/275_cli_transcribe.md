@@ -15,7 +15,9 @@ llmkit transcribe AUDIO [AUDIO ...] [--transcribe-model M]
 ```
 
 - `audio` (one or more): file paths, read as bytes before any
-  client construction (a missing file is a usage error, exit 2).
+  client construction (a missing file is a usage error, exit 2;
+  the full exit-code map is 230's opening contract, including
+  exit 3, internal error).
 - `--transcribe-model`: `onnx/<model-id>` with a `task:
   "transcription"` entry in `onnx_models.json`
   (e.g. `onnx/whisper-tiny`). Also read from

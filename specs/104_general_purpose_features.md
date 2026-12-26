@@ -33,7 +33,7 @@ Three deferred features meet this bar:
   provider returns more than `input_tokens` / `output_tokens`:
   OpenAI has `reasoning_tokens`, Anthropic has
   `cache_creation_input_tokens` / `cache_read_input_tokens`, Gemini
-  has `thoughtsTokenCount` (folded per D1 below), Ollama cloud
+  has `thoughtsTokenCount` (folded below), Ollama cloud
   reports `prompt_eval_cached_count`, openai-responses carries
   `reasoning_tokens` and `cached_input_tokens` (its detail blocks),
   and vLLM rides OpenAI's usage family. Consumers doing cost analysis
@@ -192,7 +192,7 @@ Gemini (`_parse_gemini_response`):
 ```python
 usage = {
     "input_tokens": um.get("promptTokenCount"),      # honest None when absent
-    "output_tokens": _gemini_output_total(um),          # D1: candidates + thoughts
+    "output_tokens": _gemini_output_total(um),          # candidates + thoughts
     "cached_input_tokens": um.get("cachedContentTokenCount"),
     "cache_creation_input_tokens": None,                # Gemini reports no such bucket
     "reasoning_tokens": um.get("thoughtsTokenCount"),
@@ -321,10 +321,17 @@ single-provider, have non-portable semantics, or passthrough works
 fine:
 
 - **`n` (multiple choices)** — OpenAI only. Would require returning
-  `list[ChatResponse]`, a fundamental shape change.
-- **`user` (abuse monitoring)** — OpenAI only. String tag.
+  `list[ChatResponse]`, a fundamental shape change. NOT admitted
+  by the provider's options allowlist: passing it refuses typed.
+- **`user` (abuse monitoring)** — OpenAI only. String tag. NOT
+  admitted by the provider's options allowlist: passing it
+  refuses typed.
 - **`stream_options.include_usage` configurable** — Hardcoded True
-  is what everyone wants.
+  is what everyone wants. (The provider sets the default True;
+  a caller who passes `stream_options` explicitly in options
+  sees it replace the default verbatim, so the value is overrideable
+  in practice — this row records the intended default, not a
+  wire-level prohibition.)
 - **`cachedContent` (Gemini) / `cache_control` (Anthropic)** — Prompt
   caching has fundamentally different access patterns per provider.
   Gemini requires a separate API call to create the cache. Anthropic

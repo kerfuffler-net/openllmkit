@@ -160,7 +160,7 @@ No known real reliance; documented here.
 ### The cloud gate (per-model capability, not a blanket refusal)
 
 The blanket "any cloud-tagged model + any format_schema ->
-LLMKitNotSupportedError" refusal the original D3 design carried is DEAD:
+LLMKitNotSupportedError" refusal the original design carried is DEAD:
 capability is PER-MODEL (a blanket refusal would gate models
 the server supports; data beats a blanket refusal). The gate that ships:
 
@@ -211,7 +211,7 @@ one-time best-effort warning (now a lie -- local enforcement is
 documented, Cloud is gated), and the original blanket
 cloud-refusal (superseded by the per-model gate above).
 
-### D4: prompt-grounding -- declined
+### prompt-grounding -- declined
 
 Ollama's docs suggest "ideally" passing the schema as a string in
 the prompt alongside `format`. We do NOT: it mutates the caller's
@@ -256,7 +256,7 @@ should be an explicit `provider_options` opt-in, never a default.
   the call through regardless of metadata; no
   best-effort warning on local models.
 - `test_models.py`: empty-capabilities Anthropic entry resolves
-  `structured_output: true` via the D2 defaults.
+  `structured_output: true` via the bundled-data defaults.
 
 Gate: full pytest green, `mypy --strict` 0 errors, pyflakes clean,
 spec-drift tripwires 3/3.

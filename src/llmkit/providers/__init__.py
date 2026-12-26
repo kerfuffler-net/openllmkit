@@ -57,8 +57,9 @@ PROVIDER_REGISTRY: dict[str, type["LLMProvider"]] = {}
 # Guards the lazy registry population: two threads racing the first
 # access must not both run the import loop (double-imports, and two
 # stub classes for the same broken provider). Double-checked so the
-# populated fast path stays lock-free.
-_registry_lock = threading.Lock()
+# populated fast path stays lock-free. Reentrant: a provider module
+# touching the model-data door mid-population cannot self-deadlock.
+_registry_lock = threading.RLock()
 
 
 def _populate_registry() -> None:

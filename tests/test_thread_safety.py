@@ -3,7 +3,7 @@
 These exercise the per-instance ``threading.Lock`` on
 LLMClient and the three provider classes. They
 are the regression net for the contract documented in the
-LLMClient docstring and ``specs/020_public_surface.md`` D4:
+LLMClient docstring and ``specs/020_public_surface.md``:
 concurrent ``complete()`` / ``complete_stream()`` / ``embed()``
 calls on the same LLMClient are safe, and concurrent
 ``list_models_full()`` on the same provider does a single HTTP

@@ -20,7 +20,6 @@ from llmkit.cli_helpers.capability import (
 )
 from llmkit.cli_helpers.model_parsing import (
     parse_provider_model_with_reason,
-    provider_for_model,
 )
 from llmkit.cli_helpers.provider_listing import provider_entry_lines
 from llmkit.cli_state import ReplState, SlashResult, require_client
@@ -100,11 +99,13 @@ def _cmd_models(state: ReplState, rest: str) -> SlashResult:
     if provider_override:
         provider_key = provider_override
     else:
-        provider_key = provider_for_model(state.model)
+        (provider_key, _mid), _parse_reason = parse_provider_model_with_reason(
+            state.model)
     if not provider_key:
+        _hint = f" ({_parse_reason})" if _parse_reason else ""
         return SlashResult.ok([
-            f"Error: cannot infer provider from model {state.model!r}; "
-            f"pass one explicitly: '/models <provider>'"
+            f"Error: cannot infer provider from model {state.model!r}"
+            f"{_hint}; pass one explicitly: '/models <provider>'"
         ])
     try:
         full = client.list_models_full(provider=provider_key)

@@ -356,6 +356,29 @@ POSTPROCESSES["unit_normalize"] = PostprocessContract(
     _postprocess_unit_normalize, False)
 
 
+def resolve_transform_row(
+    name: Any, io: dict[str, Any], model: str, face: str
+) -> Any:
+    """The transform dispatch face: contract value -> registry row.
+
+    The typed mirror of resolve_postprocess_row: an absent or unknown
+    name refuses with the known set -- never the bare KeyError a dict
+    index rides (the dispatch face matches the postprocess half's).
+    """
+    if not isinstance(name, str) or not name:
+        raise LLMKitConfigurationError(
+            f"onnx {model!r}: io {face} transform must name a registry "
+            f"row (known: {sorted(TRANSFORMS)})"
+        )
+    row = TRANSFORMS.get(name)
+    if row is None:
+        raise LLMKitConfigurationError(
+            f"onnx {model!r}: unknown io.{face}.transform {name!r} "
+            f"(known: {sorted(TRANSFORMS)})"
+        )
+    return row
+
+
 def resolve_postprocess_row(
     name: Any, io: dict[str, Any], model: str
 ) -> PostprocessContract:
@@ -410,8 +433,7 @@ def check_runtime_embedding_dim(
     dim could not be checked at session build, so the concrete
     runtime last dim must agree with the declared embedding_dim from
     onnx_models.json's io contract. Shared by embed_images and embed;
-    each caller resolves its own dim source (out_block vs io-level
-    fallback) and passes it in.
+    each caller passes the io.output row's declared dim.
     """
     if dim is not None and int(np.shape(outputs)[-1]) != int(dim):
         # Broken install (bundled io contract vs loaded graph disagree

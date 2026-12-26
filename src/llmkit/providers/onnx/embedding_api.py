@@ -23,11 +23,11 @@ from llmkit.errors import (
 )
 from llmkit.providers.onnx.embed_io import (
     ORT_EXECUTION_PROVIDERS,
-    TRANSFORMS,
     check_runtime_embedding_dim,
     resolve_input_prefix,
     resolve_out_index,
     resolve_postprocess_row,
+    resolve_transform_row,
     _require_text_feed_roles,
     _require_text_tensor_names,
 )
@@ -367,7 +367,8 @@ class OnnxEmbeddingApi(ProviderHost):
                     f"tensor -- use the text modality or fix the contract"
                 )
             input_name = tensor_block["name"]
-            transform = TRANSFORMS[input_block["transform"]]
+            transform = resolve_transform_row(
+                input_block["transform"], io, model, "input")
             out_block = io["output"]
             pp_row = resolve_postprocess_row(
                 out_block.get("postprocess"), io, model)
@@ -477,7 +478,8 @@ class OnnxEmbeddingApi(ProviderHost):
             input_block = io["input"]
             names = _require_text_feed_roles(
                 _require_text_tensor_names(input_block["tensor"], model), model)
-            transform = TRANSFORMS[input_block["transform"]]
+            transform = resolve_transform_row(
+                input_block["transform"], io, model, "input")
             out_block = io["output"]
             pp_row = resolve_postprocess_row(
                 out_block.get("postprocess"), io, model)
@@ -486,7 +488,16 @@ class OnnxEmbeddingApi(ProviderHost):
 
             params = dict(input_block.get("params") or {})
             params["special_token"] = resolve_input_prefix(params, input_type)
-            tok_rel = str(params.get("tokenizer_file", ""))
+            tok_rel = params.get("tokenizer_file", "")
+            if tok_rel is not None and not isinstance(tok_rel, str):
+                # A non-string recipe value is an io-param data-contract
+                # face, typed beside the file resolver's law (a
+                # str()-coercion would hand a bogus path to the
+                # resolver instead of refusing).
+                raise LLMKitConfigurationError(
+                    f"onnx provider: {model!r} params['tokenizer_file'] "
+                    f"is {type(tok_rel).__name__}, not a string")
+            tok_rel = tok_rel if isinstance(tok_rel, str) else ""
             if tok_rel:
                 # model_dir-first and confined: a same-named
                 # working-dir file must not shadow the real tokenizer
@@ -546,8 +557,8 @@ class OnnxEmbeddingApi(ProviderHost):
             out_index = resolve_out_index(sess, select)
 
             outputs = sess.run(None, feeds)[out_index]
-            dim = io.get("embedding_dim") or out_block.get("embedding_dim")
-            check_runtime_embedding_dim(model, outputs, np, dim)
+            check_runtime_embedding_dim(
+                model, outputs, np, out_block.get("embedding_dim"))
             if not pp_row.consumes_masks and np.ndim(outputs) == 3:
                 # A mask-free postprocess over a token-level (3-d) output
                 # would normalize per token and return per-token rows --
@@ -558,6 +569,16 @@ class OnnxEmbeddingApi(ProviderHost):
                     f"{np.ndim(outputs)}-d token-level outputs unmasked "
                     "-- pool in-graph or name a consumes_masks postprocess"
                 )
+            if pp_row.consumes_masks and np.ndim(outputs) == 2:
+                # The symmetric face: a mask-consuming postprocess over
+                # an already-pooled (2-d) output has no token axis to
+                # mask -- refuse typed beside the mask-free gate above.
+                raise LLMKitConfigurationError(
+                    f"onnx provider: {model!r} postprocess "
+                    f"{out_block.get('postprocess')!r} consumes mask "
+                    f"rows but the output is {np.ndim(outputs)}-d "
+                    "(already pooled in-graph) -- name a mask-free "
+                    "postprocess")
             result: list[list[float]]
             if pp_row.consumes_masks:
                 # padded like the input tensors: a ragged mask list cannot become an array

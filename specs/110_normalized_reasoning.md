@@ -19,7 +19,12 @@ the adapter seam. Every provider speaks its own dialect today:
   this spec closes); thinking returns in a separate
   `message.thinking` field (live-verified on a self-hosted Ollama
   endpoint: think=true -> the thinking field carries the
-  deliberation, content stays clean).
+  deliberation, content stays clean). The options-borne twin rides
+  the same law as tool_choice: with no first-class `reasoning`,
+  an `options["think"]` rides the top-level field in its place;
+  with first-class reasoning set, the twin is consumed
+  (first-class wins) -- it never leaks into `options` and never
+  nests inside them.
 - **anthropic**: `thinking` — a structured object
   (`{"type": "enabled", "budget_tokens": N}`), top-level, already
   wired in convert.py.
@@ -139,10 +144,12 @@ logs a warning.
 
 `ChatResponse.reasoning: str | None` -- the thinking text where
 the provider returns it, honest None where it doesn't (never a
-faked empty). Streaming: when include_reasoning, think deltas
-ride a `reasoning` field on StreamChunk (content deltas stay
-byte-identical to today); when off, think deltas are skipped
-exactly as today (the parser's existing skip IS the off path).
+faked empty). Streaming: think deltas ride a `reasoning` field on StreamChunk
+whenever `include_reasoning` is not False (None preserves -- the
+caller did not opt out; explicit False strips; True includes);
+content deltas stay byte-identical to today. With the gate off,
+think deltas are skipped exactly as today (the parser's existing
+skip IS the off path).
 
 ## The adapter contract (translation at the seam)
 
@@ -150,11 +157,15 @@ exactly as today (the parser's existing skip IS the off path).
   payload builder. ollama: `think` extracted to TOP-LEVEL
   (beside keep_alive -- never inside options). anthropic:
   thinking object. gemini: thinkingConfig. openai: effort +
-  the prefix routing.
 - **Fail loud, never silent**: asking for reasoning on a
   provider/model that does not support it raises
   LLMKitNotSupportedError naming the provider. A silently-ignored
-  `think` inside options was the bug class this spec kills.
+  `think` inside options was the bug class this spec kills; the
+  ollama options TWIN is the one deliberate exception -- a raw
+  dialect escape hatch for the single top-level field the server
+  would otherwise silently ignore (no capability check; the caller
+  owns the model knowledge), while the first-class `reasoning`
+  surface always resolves or refuses.
 - BOTH extraction sites swept together (the twin-drift rule):
   the non-streaming response parser AND the streaming final
   snapshot/extractor carry `reasoning` in the same change.
@@ -171,13 +182,13 @@ The other providers follow when the ollama shape proves out --
 same surface, per-dialect translation, no client-visible change.
 
 ## Rejected alternatives
-
-- A per-provider options passthrough (`options={"think": True}`):
-  the client speaks dialects; silent no-ops where a provider
-  moves the field (the seam that motivated this spec).
+- Per-provider options passthrough resolving capability
+  (`options={"think": True}` resolving against model rows):
+  retracted by the ollama twin's shipped law -- the twin is a RAW
+  dialect escape hatch (the caller owns the model knowledge; no
+  capability check rides it), NOT a capability resolver.
 - Constructor-level reasoning config: not per-call; a consumer's
   chat/run defaults differ turn by turn.
-- Always-on reasoning surfaces: the think transcript costs
   tokens and floods streaming; the consumer decides, per call.
 
 ## Acceptance

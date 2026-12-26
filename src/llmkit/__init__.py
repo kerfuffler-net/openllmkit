@@ -7,8 +7,10 @@ Public surface lives in this module. Provider modules are under
 from llmkit.client import AsyncLLMClient, LLMClient, parse_model
 from llmkit.client_config import ClientConfig
 from llmkit.constants import (
+    AUDIO_GENERATION_CAPABILITY,
     COMPLETE_CAPABILITY,
     EMBED_CAPABILITY,
+    IMAGE_GENERATION_CAPABILITY,
     SPEAK_CAPABILITY,
     TRANSCRIBE_CAPABILITY,
     LLMKIT_EMBED_MODEL,
@@ -36,6 +38,7 @@ from llmkit.errors import (
     LLMKitUnavailableError,
 )
 from llmkit.messages import (
+    AudioBlock,
     ContentBlock,
     ImageBlock,
     Message,
@@ -49,6 +52,7 @@ from llmkit.density import TokenEstimate, estimate_request, estimate_tokens
 from llmkit.json_parse import parse_json
 from llmkit.types import (
     ChatResponse,
+    MediaBlock,
     PingResult,
     ResponseSchema,
     StreamChunk,
@@ -78,11 +82,13 @@ __all__ = [
     "TokenUsage",
     "TranscriptionResult",
     "SynthesisResult",
+    "MediaBlock",
     # Messages
     "Message",
     "Role",
     "TextBlock",
     "ImageBlock",
+    "AudioBlock",
     "ToolUseBlock",
     "ToolResultBlock",
     "ContentBlock",
@@ -94,8 +100,10 @@ __all__ = [
     "estimate_request",
     # Capability vocabulary re-exports (llmkit.constants is the one
     # home; "synthesis" is the speak task's own string, not a caps key)
+    "AUDIO_GENERATION_CAPABILITY",
     "COMPLETE_CAPABILITY",
     "EMBED_CAPABILITY",
+    "IMAGE_GENERATION_CAPABILITY",
     "SPEAK_CAPABILITY",
     "TRANSCRIBE_CAPABILITY",
     # Env-var name constants (re-exported for CLI-layer import)
@@ -186,7 +194,10 @@ def _resolve_version() -> str:
                 # Malformed TOML or parse error -- skip this candidate.
                 continue
             _proj = _data.get("project") or {}
-            if isinstance(_proj, dict) and _proj.get("version"):
+            if (isinstance(_proj, dict) and _proj.get("version")
+                    and str(_proj.get("name") or "") == "openllmkit"):
+                # The name check keeps a vendored host project's
+                # [project].version from reporting as llmkit's.
                 return str(_proj["version"])
             # [project] present but no static version (dynamic version)
             # -- no version to report from this file; keep looking.

@@ -21,7 +21,7 @@ from llmkit.providers.ollama.payload import _parse_stream_line
 
 
 class TestOllamaTransportErrors:
-    """P0-6 regression: raw httpx transport errors must map to LLMKitProviderError."""
+    """Raw httpx transport errors map to LLMKitProviderError."""
 
     def test_complete_transport_error_wrapped(self):
         client = OllamaProvider(base_url="http://x:11434")
@@ -155,7 +155,7 @@ class TestOllamaComplete:
         assert user_msg["images"] == [base64.b64encode(png_bytes).decode("ascii")]
 
     def test_format_schema_nonstrict_maps_to_json_mode(self):
-        # spec 105 / D3: a plain dict is non-strict,
+        # spec 105: a plain dict is non-strict,
         # so it maps to Ollama's loose "json" free-form mode -- NOT the
         # schema dict (the schema body is not sent in non-strict mode).
         client = OllamaProvider(base_url="http://x:11434")
@@ -169,7 +169,7 @@ class TestOllamaComplete:
         assert payload["format"] == "json"
 
     def test_response_schema_nonstrict_maps_to_json_mode(self):
-        # spec 105 / D3: ResponseSchema(strict=False) is "free-form JSON
+        # spec 105: ResponseSchema(strict=False) is "free-form JSON
         # mode where supported" -- the contract maps it to Ollama's
         # loose "json" (not the schema dict).
         from llmkit import ResponseSchema
@@ -186,7 +186,7 @@ class TestOllamaComplete:
         assert payload["format"] == "json"
 
     def test_response_schema_strict_maps_to_schema_dict(self):
-        # spec 105 / D3: strict=True is grammar-enforced structured output
+        # spec 105: strict=True is grammar-enforced structured output
         # on Ollama -- the schema dict goes on the wire as the format
         # field (no separate strict flag exists in the API).
         from llmkit import ResponseSchema
@@ -203,7 +203,7 @@ class TestOllamaComplete:
         assert payload["format"] == body
 
     def test_dict_with_strict_key_is_nonstrict_json_mode(self):
-        # D3: a dict IS the raw schema body and is
+        # spec 105: a dict IS the raw schema body and is
         # always non-strict, so it maps to the loose "json" mode. A
         # "strict" key is an ordinary JSON Schema keyword, not a magic
         # flag -- it does not change the mapping.
@@ -361,7 +361,7 @@ class TestOllamaListModels:
         assert client.list_models() == ["llava:latest", "nomic-embed-text"]
 
 
-# -- Item 5: keep_alive passthrough ------------------------------------
+# -- keep_alive passthrough ------------------------------------
 
 
 class TestOllamaKeepAlive:
@@ -409,7 +409,7 @@ class TestOllamaKeepAlive:
         assert payload["options"]["temperature"] == 0.7
 
 
-# -- Item 6: format: "json" simple JSON mode ----------------------------
+# -- format: "json" simple JSON mode ----------------------------
 
 
 class TestOllamaFormatJson:
@@ -964,7 +964,7 @@ class TestOllamaCompleteStream:
         assert chunks2[-1].finish_reason == "stop"
 
     def test_truncated_yields_final_chunk(self):
-        # P0-7 regression: a stream that ends without ``done: true``
+        # A stream that ends without ``done: true``
         # (e.g. connection cut, server stall) must yield a final chunk
         # with ``truncated=True`` so the caller can tell the stream
         # was cut rather than complete with no finish reason.
@@ -986,7 +986,7 @@ class TestOllamaCompleteStream:
         assert chunks[0].truncated is False
 
     def test_clean_exit_has_no_truncated(self):
-        # P0-7: a clean stream (done: true) must NOT produce a
+        # A clean stream (done: true) must NOT produce a
         # truncated chunk; the final chunk's truncated flag is False.
         p = self._provider()
         p._transport._client = MagicMock()
@@ -1014,7 +1014,7 @@ class TestOllamaCompleteStream:
             list(p.complete_stream(CompletionRequest("llama3.2", [Message(Role.USER, "hi")])))
 
     def test_format_schema_no_best_effort_warning(self, caplog):
-        # spec 105 / D3: on a local model, format_schema is
+        # spec 105: on a local model, format_schema is
         # grammar-enforced
         # (schema dict) or free-form "json" mode; neither needs a
         # warning. Only the -cloud gate fails, and it does so loudly.
@@ -1029,7 +1029,7 @@ class TestOllamaCompleteStream:
                        format_schema={"type": "object"}))
         assert not caplog.records
 
-    # -- spec 105 / D3: the -cloud structured-output gate ----------
+    # -- spec 105: the -cloud structured-output gate ----------
 
     def test_format_schema_cloud_model_raises_not_supported(self):
         # Ollama Cloud silently ignores structured outputs (200 OK,
@@ -1405,7 +1405,7 @@ class TestOllamaAsyncStreamLazyClient:
 # ---------------------------------------------------------------------------
 
 
-class TestM36ParseStreamLinePure:
+class TestParseStreamLinePure:
     """A refactor that forgets the tool-call accumulation is now a visible
     dropped return value, not a silent in-place mutation of a list the
     caller must read the docstring to discover."""
@@ -1574,6 +1574,73 @@ def test_options_think_and_tool_choice_never_leak_into_options():
     assert payload["options"]["temperature"] == 0.5
     assert "think" not in payload["options"]
     assert "tool_choice" not in payload["options"]
+    # The documented pass-through face: with no first-class
+    # reasoning/settings, the options-borne twins RIDE their
+    # top-level fields instead of being dropped.
+    payload_think = _build_chat_payload(
+        "llava", [Message(Role.USER, "hi")], stream=False,
+        options={"think": True},
+    )
+    assert "think" not in payload_think["options"]
+    payload_tc = _build_chat_payload(
+        "llava", [Message(Role.USER, "hi")], stream=False,
+        options={"tool_choice": "auto"},
+    )
+    assert payload_tc["tool_choice"] == "auto"
+
+
+def test_first_class_reasoning_wins_over_options_think():
+    """The documented first-class-wins face: reasoning set + an
+    options-borne think twin -> the twin is consumed (the
+    first-class wire wins) and never leaks into options."""
+    from llmkit.providers.ollama.payload import _build_chat_payload
+
+    payload = _build_chat_payload(
+        "llava", [Message(Role.USER, "hi")], stream=False,
+        reasoning="on", options={"think": False},
+    )
+    assert payload["think"] is True
+    assert "think" not in payload["options"]
+
+
+def test_options_think_twin_refuses_a_non_bool():
+    """The twin's dialect is bool: a non-bool twin refuses typed
+    before anything rides the wire."""
+    from llmkit import LLMKitRequestError
+    from llmkit.providers.ollama.payload import _build_chat_payload
+
+    with pytest.raises(LLMKitRequestError, match="must be a bool"):
+        _build_chat_payload(
+            "llava", [Message(Role.USER, "hi")], stream=False,
+            options={"think": "yes"},
+        )
+
+
+def test_list_models_full_tags_transport_failure_lands_typed():
+    """A transport failure on the /api/tags fetch lands the typed
+    LLMKitError contract (the list_models/_fetch_show precedent):
+    no raw httpx error escapes the listing path."""
+    import httpx
+
+    from llmkit.errors import LLMKitProviderError
+
+    client = OllamaProvider(base_url="http://x:11434")
+    client._transport.get = MagicMock(
+        side_effect=httpx.ConnectError("no server"))
+    with pytest.raises(LLMKitProviderError, match="ollama transport failed"):
+        client.list_models_full()
+
+def test_list_models_name_null_row_rides_model_field():
+    """A {"name": null, "model": ...} row resolves its VALUE against
+    both fields: dict.get only fills the default on an ABSENT key, so
+    the m.get("name", m.get("model")) shape once handed a None into
+    the sorted set (a raw TypeError) -- the truthy face decides."""
+    client = OllamaProvider(base_url="http://x:11434")
+    client._transport._client = MagicMock()
+    client._transport._client.get.return_value = _mock_response(200, {
+        "models": [{"name": None, "model": "llama3"}],
+    })
+    assert client.list_models() == ["llama3"]
 
 
 def test_response_without_message_key_is_malformed_envelope():
@@ -1604,6 +1671,26 @@ def test_extract_tool_calls_degrades_bad_shapes():
     assert tool_calls[0].arguments.get("_raw") == 7
 
 
+def test_extract_tool_calls_skips_are_observable(caplog):
+    # The degrade stays a skip; it is no longer invisible: every
+    # skipped shape names itself at debug level.
+    import logging
+    from llmkit.providers.ollama.tool_calls import _extract_tool_calls
+
+    with caplog.at_level(logging.DEBUG,
+                         logger="llmkit.providers.ollama.tool_calls"):
+        _extract_tool_calls({"tool_calls": [5]})
+        _extract_tool_calls({"tool_calls": [{"id": "t", "function": 7}]})
+        _extract_tool_calls(
+            {"tool_calls": [{"function": {"arguments": {}}}]})
+        _extract_tool_calls({"tool_calls": [
+            {"id": "t", "function": {"name": "", "arguments": {}}}]})
+    msgs = [r.message for r in caplog.records]
+    assert any("entry is int, not an object" in m for m in msgs)
+    assert any("'function' is int" in m for m in msgs)
+    assert any("carries no name" in m for m in msgs)
+
+
 def test_stream_line_rejects_non_dict_message():
     """A stream line whose message is a scalar refuses typed -- the
     NDJSON wire is never silently degraded."""
@@ -1615,3 +1702,232 @@ def test_stream_line_rejects_non_dict_message():
                  '{"message": "", "done": true}'):
         with pytest.raises(LLMKitProviderError, match="message"):
             _parse_stream_line("ollama", line)
+
+
+def test_fetch_model_info_flight_lock_survives_a_failed_fetch():
+    """The per-id flight lock is LONG-LIVED (the metadata seam's
+    law): the holder never pops it in its finally -- a failed fetch
+    leaves the lock registered and the NEXT call retries through
+    the same lock, never a second lock around a still-waiting peer."""
+    client = OllamaProvider(base_url="http://x:11434")
+    client._transport.post = MagicMock(
+        side_effect=RuntimeError("no server"))
+    with pytest.raises(RuntimeError):
+        client.fetch_model_info("llama3")
+    first_lock = client._show_inflight["llama3"]
+    # The retry rides the SAME lock object (identity, not just
+    # presence): nothing was stored by the failed attempt, so the
+    # second call re-enters the flight.
+    with pytest.raises(RuntimeError):
+        client.fetch_model_info("llama3")
+    assert client._show_inflight["llama3"] is first_lock
+
+
+def test_partial_listing_is_honest_but_never_cached():
+    """A degraded listing (any /api/show failure omits that model,
+    warning fired) returns its successes and SKIPS the cache write:
+    the next call re-fetches, so an ollama hiccup costs one listing
+    call, never a shortened list for the cache lifetime. A complete
+    listing caches as before, and a cached hit serves without a
+    new /api/tags round trip."""
+    client = OllamaProvider(base_url="http://x:11434")
+
+    class _WarnSpy:
+        """Delegates everything to the real logger; the omit
+        warnings land on an assertable list."""
+
+        def __init__(self, inner):
+            self._inner = inner
+            self.warnings = []
+
+        def warning(self, *args, **kwargs):
+            self.warnings.append(args)
+            return self._inner.warning(*args, **kwargs)
+
+        def __getattr__(self, name):
+            return getattr(self._inner, name)
+
+    spy = _WarnSpy(client._log)
+    client._log = spy
+
+    calls = {"get": 0, "post": 0}
+    flag = {"b_fails": True}
+
+    def _get(url, **kw):
+        calls["get"] += 1
+        body = {"models": [{"name": "a"}, {"name": "b"}]}
+        r = MagicMock()
+        r.status_code = 200
+        r.json.return_value = body
+        r.text = json.dumps(body)
+        r.content = r.text.encode()
+        return r
+
+    def _post(url, **kw):
+        calls["post"] += 1
+        name = kw["json"].get("name")
+        r = MagicMock()
+        r.status_code = 500 if (flag["b_fails"] and name == "b") else 200
+        payload = {"model": name, "capabilities": ["completion"]}
+        r.json.return_value = payload
+        r.text = json.dumps(payload)
+        r.content = r.text.encode()
+        return r
+
+    client._transport._client = MagicMock()
+    client._transport._client.get.side_effect = _get
+    client._transport._client.post.side_effect = _post
+
+    # b's /api/show failing: the partial listing returns only a,
+    # warns, and seeds NOTHING.
+    first = client.list_models_full()
+    assert [m.id for m in first] == ["a"]
+    assert any("omitted" in str(w[0]) for w in spy.warnings)
+    assert client._private_cached_models() is None
+
+    # The hiccup is gone: the listing is complete and caches; the
+    # re-fetch is observable (a second /api/tags round trip,
+    # every model re-shown).
+    flag["b_fails"] = False
+    second = client.list_models_full()
+    assert calls["get"] == 2
+    assert calls["post"] == 4
+    assert [m.id for m in second] == ["a", "b"]
+    cached = client._private_cached_models()
+    assert cached is not None and [m.id for m in cached] == ["a", "b"]
+
+    # The complete listing now serves from the cache -- no third
+    # /api/tags round trip.
+    third = client.list_models_full()
+    assert calls["get"] == 2
+    assert [m.id for m in third] == ["a", "b"]
+
+
+def test_tags_row_without_name_never_caches():
+    """The tags stage rides the same law: a row without a name/string
+    id is omitted WITH its warning, so a listing shortened at the
+    walk (no /api/show failure involved) still re-fetches next call
+    instead of seeding the cache."""
+    client = OllamaProvider(base_url="http://x:11434")
+
+    class _WarnSpy:
+        def __init__(self, inner):
+            self._inner = inner
+            self.warnings = []
+
+        def warning(self, *args, **kwargs):
+            self.warnings.append(args)
+            return self._inner.warning(*args, **kwargs)
+
+        def __getattr__(self, name):
+            return getattr(self._inner, name)
+
+    spy = _WarnSpy(client._log)
+    client._log = spy
+
+    gets = {"n": 0}
+
+    def _get_nameless(url, **kw):
+        gets["n"] += 1
+        body = {"models": [{"name": "a"}, {"no": "name"}]}
+        r = MagicMock()
+        r.status_code = 200
+        r.json.return_value = body
+        r.text = json.dumps(body)
+        r.content = r.text.encode()
+        return r
+
+    def _post(url, **kw):
+        name = kw["json"].get("name")
+        r = MagicMock()
+        r.status_code = 200
+        payload = {"model": name, "capabilities": ["completion"]}
+        r.json.return_value = payload
+        r.text = json.dumps(payload)
+        r.content = r.text.encode()
+        return r
+
+    client._transport._client = MagicMock()
+    client._transport._client.get.side_effect = _get_nameless
+    client._transport._client.post.side_effect = _post
+
+    # The walk drops the nameless row: the listing returns a only,
+    # warns, and seeds NOTHING (the silent-drop face is gone).
+    first = client.list_models_full()
+    assert [m.id for m in first] == ["a"]
+    assert any("omitted" in str(w[0]) for w in spy.warnings)
+    assert client._private_cached_models() is None
+
+    # The complete face (every row nameable) caches as before.
+    def _get_complete(url, **kw):
+        gets["n"] += 1
+        body = {"models": [{"name": "a"}, {"name": "b"}]}
+        r = MagicMock()
+        r.status_code = 200
+        r.json.return_value = body
+        r.text = json.dumps(body)
+        r.content = r.text.encode()
+        return r
+
+    client._transport._client.get.side_effect = _get_complete
+    second = client.list_models_full()
+    assert [m.id for m in second] == ["a", "b"]
+    assert client._private_cached_models() is not None
+
+
+def test_show_translate_malformed_row_omits_not_aborts():
+    """A malformed /api/show envelope (a typed translate refusal --
+    an LLMKitProviderError family face, outside the legacy
+    ValueError/KeyError/TypeError trio) rides the same row-local
+    omission law: the row warns and drops, the listing survives
+    (never aborted by one bad row)."""
+    client = OllamaProvider(base_url="http://x:11434")
+
+    class _WarnSpy:
+        def __init__(self, inner):
+            self._inner = inner
+            self.warnings = []
+
+        def warning(self, *args, **kwargs):
+            self.warnings.append(args)
+            return self._inner.warning(*args, **kwargs)
+
+        def __getattr__(self, name):
+            return getattr(self._inner, name)
+
+    spy = _WarnSpy(client._log)
+    client._log = spy
+
+    def _get(url, **kw):
+        body = {"models": [{"name": "a"}, {"name": "bad"}]}
+        r = MagicMock()
+        r.status_code = 200
+        r.json.return_value = body
+        r.text = json.dumps(body)
+        r.content = r.text.encode()
+        return r
+
+    def _post(url, **kw):
+        name = kw["json"].get("name")
+        r = MagicMock()
+        r.status_code = 200
+        if name == "bad":
+            # A malformed envelope: a present-but-non-string model
+            # field survives setdefault and trips the translator's
+            # typed refusal.
+            payload = {"model": 5, "capabilities": ["completion"]}
+        else:
+            payload = {"model": name, "capabilities": ["completion"]}
+        r.json.return_value = payload
+        r.text = json.dumps(payload)
+        r.content = r.text.encode()
+        return r
+
+    client._transport._client = MagicMock()
+    client._transport._client.get.side_effect = _get
+    client._transport._client.post.side_effect = _post
+
+    listing = client.list_models_full()
+    assert [m.id for m in listing] == ["a"]
+    assert any(
+        "skipping ollama model" in str(w[0]) for w in spy.warnings)

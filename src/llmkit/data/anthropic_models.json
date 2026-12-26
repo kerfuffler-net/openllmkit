@@ -3,8 +3,8 @@
   "provider": "anthropic",
   "_meta": {
     "source": "https://platform.claude.com/docs/en/models/pricing + /docs/en/models/overview (page text last captured 2026-10-03; verified_at is the bundle sweep date, not a page fetch date; docs site reorganized from /docs/en/about-claude/ in Sept; 2026-09-19 sweep used the old paths)",
-    "refresh": "manual (2026-09-19 sweep + 2026-10-03 sweep; research/2026-10-03-model-data-verification.md; 2026-11-06 live sweep; 2026-12-10 retirement cleanup)",
-    "verified_at": "2026-12-10",
+    "refresh": "manual (2026-09-19 sweep + 2026-10-03 sweep; research/2026-10-03-model-data-verification.md; 2026-11-06 live sweep; 2026-12-10 retirement cleanup) ; 2026-12-25 bundle pass: claude-opus-5-6 and claude-sonnet-5-6 added as their own rows (all three signals agree: live models API + docs overview table + pricing page; API probe receipts research/fetched-2026-12-25/)",
+    "verified_at": "2026-12-25",
     "pricing_promise": "Documented standard-tier rates in USD per 1M tokens, captured from the provider's public pricing page as of verified_at -- a snapshot, not live rates. No provider exposes pricing via API (the /v1/models API returns capabilities and token limits, not prices), so values can be stale. Consumers must treat these as reference rates, not billing truth."
   },
   "defaults": {
@@ -502,6 +502,58 @@
       "_note": "Added 2026-10-14 (live /v1/models + docs pages): 1M ctx / 128K max output confirmed via the live API (the model-data source of truth, spec 111); pricing from the models-overview page ($0.10/$0.50 'From' rates for prompts up to 100K; long-context tier $0.50/$2.50 over 100K); cache hit $0.01/MTok (0.1x). Adaptive thinking. The gap this row closes: a switch to claude-haiku-5-5 hit the 8192 unknown-model fallback -- a big write_file call died mid-payload at exactly 8192 output tokens, 16x below the real cap. (R6 2026-10-26: >100K prompt-length tier transcribed from the live pricing page -- $0.50/$2.50, hits $0.05, 5m write $0.625.)",
       "max_output_tokens": 128000,
       "reasoning_profile": "claude-opus-5"
+    },
+    "claude-opus-5-6": {
+      "context_window": 1000000,
+      "capabilities": {
+        "completion": true,
+        "tool_use": true,
+        "vision": true,
+        "thinking": true,
+        "structured_output": true,
+        "pdf": true,
+        "code_execution": true
+      },
+      "pricing": {
+        "input_per_million": 4.0,
+        "output_per_million": 20.0,
+        "cached_input_per_million": 0.2,
+        "cache_write_per_million": 5.0
+      },
+      "display_name": "Claude Opus 5.6",
+      "tier": "flagship",
+      "deprecated": false,
+      "verified_at": "2026-12-25",
+      "_note": "Added 2026-12-25 (live models API + docs overview table + pricing page; three signals agree; receipts research/fetched-2026-12-25/). $4.00/$20.00, $0.20/M cached, $5.00/M cache write. 1M context (max_input_tokens 1,000,000) / 128K max output. Adaptive thinking always-on (API probe: adaptive supported, disabled/enabled not); effort ladder low..max. Own row: the family prefix (claude-opus-5) carries the old $5/$25 rate; the page prices this line $4/$20.",
+      "max_output_tokens": 128000,
+      "sampling_deprecated": true,
+      "reasoning_profile": "claude-fable-5"
+    },
+    "claude-sonnet-5-6": {
+      "context_window": 1000000,
+      "capabilities": {
+        "completion": true,
+        "tool_use": true,
+        "vision": true,
+        "thinking": true,
+        "structured_output": true,
+        "pdf": true,
+        "code_execution": true
+      },
+      "pricing": {
+        "input_per_million": 2.0,
+        "output_per_million": 10.0,
+        "cached_input_per_million": 0.1,
+        "cache_write_per_million": 2.5
+      },
+      "display_name": "Claude Sonnet 5.6",
+      "tier": "mid",
+      "deprecated": false,
+      "verified_at": "2026-12-25",
+      "_note": "Added 2026-12-25 (live models API + docs overview table + pricing page; three signals agree; receipts research/fetched-2026-12-25/). $2.00/$10.00, $0.10/M cached, $2.50/M cache write -- the price matches the sonnet-5 family rate, but the row is its own: the family row carries thinking:false, while the 5.6 line reads adaptive-always-on (API probe: adaptive supported, disabled/enabled not). 1M context (max_input_tokens 1,000,000) / 128K max output; effort ladder low..max.",
+      "max_output_tokens": 128000,
+      "sampling_deprecated": true,
+      "reasoning_profile": "claude-fable-5"
     }
   }
 }

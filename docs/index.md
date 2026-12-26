@@ -14,7 +14,7 @@ httpx.
   hand-written and organized by concept. The source docstrings
   remain the full truth; this page is the map.
 - **[Library tutorial](tutorial.md)** — install through streaming,
-  tools, structured output, error handling, the local audio calls,
-  and consumer model-data drop files.
+  tools, structured output, error handling, media generation, the
+  local audio calls, and consumer model-data drop files.
 - **[CLI tutorial](cli.md)** — what the `llmkit` command is for,
   every subcommand, and the use cases it covers.

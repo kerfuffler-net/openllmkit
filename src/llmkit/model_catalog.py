@@ -534,11 +534,12 @@ class ModelInfoLookup:
         return _prefix_matches(prefix, model_id)
 
     # ------------------------------------------------------------------
-    # Capability inference ladder (schema 2)
+    # Capability inference ladder (schema 4)
     # ------------------------------------------------------------------
 
     def defaults(self) -> dict[str, bool]:
-        """The file's ``defaults`` block (schema 2, required).
+        """The file's ``defaults`` block (required in bundled files;
+        a consumer file may omit it).
 
         The explicit trust fallback an unknown model id gets when
         neither an exact ``models`` entry nor a capability prefix row

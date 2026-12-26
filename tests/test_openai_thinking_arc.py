@@ -103,7 +103,7 @@ def _non_reasoning_info():
 # ---------- 4. llmkit: the async-stream loop guard holds ----------
 
 def test_the_stream_reuses_the_bound_loop_guard():
-    """THE D3 LAW (spec 105), STREAM FACE: the async stream rides the
+    """THE STRICT-OUTPUT LAW (spec 105), STREAM FACE: the async stream rides the
     SAME transport loop-binding guard as complete (a cross-loop
     stream is refused with the named cause, never the raw
     'Event loop is closed' from deep inside httpx/anyio --

@@ -249,7 +249,9 @@ def iter_sse_lines(resp: httpx.Response) -> Iterator[SSEEvent]:
 
     Yields frozen SSEEvent objects (kind DATA/DONE). Handles the SSE wire format:
     'event: foo\\n' lines set the event type, 'data: {...}\\n' lines
-    accumulate JSON, a blank line dispatches the event.
+    accumulate JSON, a blank line dispatches the event (a data-less
+blank line -- the SSE ping shape -- resets the state without
+dispatching: the deliberate deviation from the SSE spec).
     """
 
 async def aiter_sse_lines(resp, *, provider_key="unknown") -> AsyncIterator[SSEEvent]:
@@ -466,10 +468,12 @@ Streaming drives the shared skeleton (`stream_template` /
 
 ## Explicit non-goals
 
-- **No streaming template method (updated W3).** There is still no
-  streaming `_do_*` template: streaming semantics stay per-provider.
-  The loop MECHANICS, however, are now shared via stream_pump's
-  pump/apump (D2: share the pump, not the semantics).
+- **No streaming template method (superseded by spec 097).** Spec 097
+  shipped what this row denies: ``llmkit.stream_template`` provides
+  stream_template/astream_template owning the HTTP context, the
+  bounded 4xx error read, ReadTimeout mapping, transport wraps, pump
+  close, and the truncation marker for every provider. The loop
+  MECHANICS ride stream_pump's pump/apump underneath it.
 - **Transport abstraction.** The wire ops and the
   client pair moved off the base class onto
   `llmkit.transport.ProviderTransport` — not a behavior change, a

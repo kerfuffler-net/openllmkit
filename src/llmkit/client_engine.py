@@ -27,17 +27,20 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, AsyncIterator, Iterator
 
 from llmkit.constants import (
+    AUDIO_GENERATION_CAPABILITY,
     BYTES_PER_TOKEN,
     COMPLETE_CAPABILITY,
     EMBED_CAPABILITY,
+    IMAGE_EDIT_CAPABILITY,
+    IMAGE_GENERATION_CAPABILITY,
     SPEAK_CAPABILITY,
     TRANSCRIBE_CAPABILITY,
 )
 from llmkit import learning as _learning
 from llmkit.density import estimate_request, record_actual
-from llmkit.errors import LLMKitRequestError
+from llmkit.errors import LLMKitNotSupportedError, LLMKitRequestError
 from llmkit.request import CompletionRequest
-from llmkit.messages import ImageBlock, validate_messages
+from llmkit.messages import AudioBlock, ImageBlock, Role, Message, validate_messages
 from llmkit.retry import (
     _log_success_after_retry,
     _retry_first_chunk_async,
@@ -51,7 +54,6 @@ from llmkit.types import ChatResponse, StreamChunk
 if TYPE_CHECKING:
     from llmkit.client import AsyncLLMClient, LLMClient
     from llmkit.client.base import ClientMixin
-    from llmkit.messages import Message
     from llmkit.types import ResponseSchema, Tool, ToolChoice, TranscriptionResult
     from llmkit.types import SynthesisResult
 
@@ -79,6 +81,15 @@ class _CompleteOp:
     # capability; False = hard off (A/B).
     structured_output: bool | None = None
 
+    def validate(self) -> None:
+        """The eager, I/O-free caller-input gate: runs at the call, before
+        provider resolution, so malformed caller input refuses typed here
+        -- never inside the retry closure or deep past resolution. The
+        messages are validated once, at the door (the shared eager-door
+        law); the options shape refuses typed before any retry spend."""
+        validate_messages(self.messages)
+        _refuse_malformed_options(self.options)
+
 
 @dataclass(frozen=True)
 class _EmbedOp:
@@ -89,6 +100,20 @@ class _EmbedOp:
     retry_budget: float | None = None
     retry_backoff: float | None = None
     input_type: str | None = None
+
+    def validate(self) -> None:
+        """The eager, I/O-free caller-input gate (the shared eager-door
+        law): the input_type knob and the texts shape refuse typed at the
+        call, before provider resolution -- a bad payload is the caller's
+        bug and never burns resolution or an outbound capability probe."""
+        _check_input_type(self.input_type)
+        if not isinstance(self.texts, list) or not all(
+                isinstance(t, str) for t in self.texts):
+            raise LLMKitRequestError(
+                "texts must be a list of strings; got "
+                f"{type(self.texts).__name__}" if not isinstance(self.texts, list)
+                else f"texts carries a non-string entry at index "
+                f"{next(i for i, t in enumerate(self.texts) if not isinstance(t, str))}")
 
 
 _INPUT_TYPES = ("query", "document")
@@ -102,6 +127,17 @@ def _check_input_type(input_type: str | None) -> None:
         from llmkit.errors import LLMKitRequestError
         raise LLMKitRequestError(
             f"input_type must be None or one of {_INPUT_TYPES}, got {input_type!r}")
+
+
+def _refuse_malformed_options(options: Any) -> None:
+    """options is per-call caller input: a dict or None by the door's
+    contract. Any non-None non-dict refuses typed at the eager door --
+    the retry closure's options.get would otherwise crash on it before
+    any provider code runs."""
+    if options is not None and not isinstance(options, dict):
+        raise LLMKitRequestError(
+            f"options must be a dict or None; got {type(options).__name__}"
+        )
 
 
 def _require_input_type_support(provider: Any, input_type: str | None) -> None:
@@ -123,6 +159,17 @@ class _EmbedImagesOp:
     model: str | None
     images: list[bytes]
 
+    def validate(self) -> None:
+        """The eager, I/O-free caller-input gate: the images shape refuses
+        typed at the call, before resolution (the provider contract reads
+        bytes; a raw provider error deep past resolution is the escape the
+        taxonomy refuses)."""
+        if not isinstance(self.images, list) or not all(
+                isinstance(x, bytes) for x in self.images):
+            raise LLMKitRequestError(
+                "embed_images() images must be a list of bytes "
+                "(got a non-list or a non-bytes entry)")
+
 
 @dataclass(frozen=True)
 class _TranscribeOp:
@@ -130,6 +177,16 @@ class _TranscribeOp:
     model: str | None
     audio: "bytes | list[bytes]"
     language: str | None = None
+
+    def validate(self) -> None:
+        """The eager, I/O-free caller-input gate: a non-str language is
+        the caller's error, typed at the boundary -- not a
+        provider-internal surprise. (The audio cap rides the door: it
+        reads the client's max_audio_bytes.)"""
+        if self.language is not None and not isinstance(self.language, str):
+            raise LLMKitRequestError(
+                f"transcribe() language must be a string or None, got "
+                f"{type(self.language).__name__}")
 
 
 @dataclass(frozen=True)
@@ -141,6 +198,158 @@ class _SpeakOp:
     volume: float | None = None
     sentence_pause_s: float | None = None
     comma_pause_s: float | None = None
+    # A provider's selectable voice (the gemini TTS face); the onnx
+    # engine reads the voice from the model and refuses the knob
+    # typed -- one voice per model, honest.
+    voice: str | None = None
+
+    def validate(self) -> None:
+        """The eager, I/O-free caller-input gate: the text and every knob
+        refuse typed at the call (the engine is the last caller-input door
+        speak has; a non-string text or a non-numeric knob is the
+        boundary's typed refusal, never a piper-side conversion error)."""
+        if not isinstance(self.text, str) or not self.text:
+            raise LLMKitRequestError(
+                f"speak() text must be a non-empty string, got "
+                f"{type(self.text).__name__}")
+        _speak_options(self)
+
+
+@dataclass(frozen=True)
+class _GenerateImageOp:
+    """Call state for the image-generation shape (networked, retried)."""
+    model: str | None
+    text: str
+    options: dict[str, Any] | None = None
+    input: bytes | str | None = None
+    """The edit face: raw image bytes, a file path, or None (pure
+    generation). The engine resolves paths and sniffs the media
+    type at the door; the provider receives resolved bytes plus
+    the sniffed mime."""
+    retries: int | None = None
+    retry_budget: float | None = None
+    retry_backoff: float | None = None
+
+    def validate(self) -> None:
+        """The eager, I/O-free caller-input gate: the text and options
+        refuse typed at the call, before any retry spend; ``input``
+        gets its shape check here and its I/O in the engine's
+        resolver (bytes stay bytes-validated, a path rides the
+        resolver's read + magic-byte sniff)."""
+        if not isinstance(self.text, str) or not self.text:
+            raise LLMKitRequestError(
+                f"generate_image() text must be a non-empty string, got "
+                f"{type(self.text).__name__}")
+        if self.options is not None and not isinstance(self.options, dict):
+            raise LLMKitRequestError(
+                f"generate_image() options must be a dict or None, got "
+                f"{type(self.options).__name__}")
+        if self.input is None:
+            return
+        if isinstance(self.input, bytes):
+            if not self.input:
+                raise LLMKitRequestError(
+                    "generate_image() input must be non-empty image bytes")
+            return
+        if isinstance(self.input, str):
+            if not self.input:
+                raise LLMKitRequestError(
+                    "generate_image() input path is empty")
+            return
+        if hasattr(self.input, "__fspath__"):
+            return
+        raise LLMKitRequestError(
+            f"generate_image() input must be image bytes or a path, got "
+            f"{type(self.input).__name__}")
+
+
+@dataclass(frozen=True)
+class _GenerateAudioOp:
+    """Call state for the audio-generation shape (networked, retried;
+    the lyria music face -- no edit arm)."""
+    model: str | None
+    text: str
+    options: dict[str, Any] | None = None
+    retries: int | None = None
+    retry_budget: float | None = None
+    retry_backoff: float | None = None
+
+    def validate(self) -> None:
+        """The eager, I/O-free caller-input gate: the text and options
+        refuse typed at the call, before any retry spend."""
+        if not isinstance(self.text, str) or not self.text:
+            raise LLMKitRequestError(
+                f"generate_audio() text must be a non-empty string, got "
+                f"{type(self.text).__name__}")
+        if self.options is not None and not isinstance(self.options, dict):
+            raise LLMKitRequestError(
+                f"generate_audio() options must be a dict or None, got "
+                f"{type(self.options).__name__}")
+
+
+def _sniff_image_mime(data: bytes) -> str:
+    """The edit face's media type, read from the file's magic bytes
+    (never an extension, never a hope). Unknown magic refuses typed
+    naming the head bytes: the wire needs an explicit MIME type, and
+    a wrong one poisons the model's read of the input."""
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if data.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if data[:4] == b"RIFF" and len(data) >= 12 and data[8:12] == b"WEBP":
+        return "image/webp"
+    raise LLMKitRequestError(
+        "generate_image() input is not a recognized image format "
+        f"(expected PNG/JPEG/WEBP by magic bytes, got {data[:12].hex()})")
+
+
+def _resolve_image_input(
+    source: bytes | str,
+) -> tuple[bytes, str]:
+    """The edit face's engine-side resolver (one face for both client
+    twins): raw bytes pass through; a path is read at the door and
+    its media type is sniffed from the file's magic bytes. Returns
+    the resolved (image bytes, media type) pair the provider wire
+    rides -- a provider never re-sniffs, a caller never re-reads."""
+    import os  # noqa: PLC0415
+    from pathlib import Path  # noqa: PLC0415
+
+    if isinstance(source, (str, os.PathLike)):
+        path = Path(source)
+        try:
+            data = path.read_bytes()
+        except OSError as e:
+            raise LLMKitRequestError(
+                f"generate_image() input path could not be read: "
+                f"{path} ({e})") from e
+        if not data:
+            raise LLMKitRequestError(
+                f"generate_image() input path is empty: {path}")
+    else:
+        data = source
+    return data, _sniff_image_mime(data)
+
+
+def _edit_input_gate(
+    row_caps: dict[str, bool] | None,
+    provider_key: str,
+    model_name: str,
+) -> None:
+    """The edit face's row gate: a row carrying capabilities that do
+    not declare ``image_edit`` refuses typed before any retry spend
+    (an absent row carries no verdict -- the provider's own face
+    decides, the same law the generation gate rides)."""
+    if row_caps is not None and not row_caps.get(
+        IMAGE_EDIT_CAPABILITY, False
+    ):
+        raise LLMKitNotSupportedError(
+            provider=provider_key,
+            capability=IMAGE_EDIT_CAPABILITY,
+            hint=(
+                f"model {provider_key}/{model_name} does not "
+                "declare image_edit; pick an edit-capable model"
+            ),
+        )
 
 
 def _learn_from_call(
@@ -157,13 +366,13 @@ def _learn_from_call(
     tool-result text and the response schema all count (they are
     part of the input the provider billed); ``input_tokens`` is the TOTAL input on every provider
     (cache buckets are folded at the provider seam), so cache usage does not skip a pair. A request
-    with an image is skipped: the estimator cannot see it. Returns True if the learner counted it.
+    with an image or audio block is skipped: the estimator cannot see it. Returns True if the learner counted it.
     """
     if not usage or not messages or not _learning.is_enabled():
         return False
     for m in messages:
         content = m.content
-        if not isinstance(content, str) and any(isinstance(b, ImageBlock) for b in content):
+        if not isinstance(content, str) and any(isinstance(b, (ImageBlock, AudioBlock)) for b in content):
             return False
     raw = estimate_request(messages, tools=tools, format_schema=format_schema).tokens
     return record_actual(model, raw, usage.get("input_tokens"))
@@ -198,7 +407,8 @@ def _record_and_learn_sync(
     warning_fmt: str,
     provider_key: str | None = None,
 ) -> None:
-    """Success epilogue shared by the sync engines (complete + stream):
+    """Success epilogue shared by the sync engines (complete + stream
+    + the four media engines):
     record usage once, then feed the learner -- each wrapped so
     neither failure can turn a successful response into an exception
     (the caller already has the answer). Recording happens AFTER the
@@ -243,11 +453,10 @@ async def _record_and_learn_async(
 
 def _execute_complete_sync(client: "LLMClient", op: "_CompleteOp") -> ChatResponse:
     """Engine: sync complete (retry loop, usage recorded once)."""
-    # Boundary validation: every door validates (the orchestrator
-    # aop_complete validates again inside the provider layer). This
-    # door runs before client-side resolution, so unvalidated
-    # messages never pass one.
-    validate_messages(op.messages)
+    # The eager door: caller input validates at the call, before any
+    # resolution (the orchestrator validates again inside the provider
+    # layer). Bad input never burns provider resolution or retry spend.
+    op.validate()
     provider, model_name = client._resolve(op.model, capability=COMPLETE_CAPABILITY)
     row = client._row_for_request(provider.provider_key, model_name)
     _check_message_cap(client, provider, model_name, op.messages, row)
@@ -286,10 +495,10 @@ def _execute_complete_sync(client: "LLMClient", op: "_CompleteOp") -> ChatRespon
 async def _execute_complete_async(client: "AsyncLLMClient", op: "_CompleteOp") -> ChatResponse:
     """Engine: async complete (asyncio.sleep backoff, usage under the
     asyncio lock, recorded once)."""
-    # Boundary validation: every door validates (the orchestrator
-    # validates again in the provider layer); this one runs first
-    # (see _execute_complete_sync).
-    validate_messages(op.messages)
+    # The eager door: caller input validates at the call, before any
+    # resolution (the orchestrator validates again inside the provider
+    # layer; see _execute_complete_sync).
+    op.validate()
     provider, model_name = client._resolve(op.model, capability=COMPLETE_CAPABILITY)
     row = await asyncio.to_thread(client._row_for_request, provider.provider_key, model_name)
     _check_message_cap(client, provider, model_name, op.messages, row)
@@ -323,20 +532,9 @@ async def _execute_complete_async(client: "AsyncLLMClient", op: "_CompleteOp") -
 
 def _execute_embed_sync(client: "ClientMixin", op: "_EmbedOp") -> list[list[float]]:
     """Engine: sync embed (retry policy uniform with complete())."""
-    _check_input_type(op.input_type)
-    # The caller-input gate rides BEFORE resolution: a bad payload is
-    # the caller's bug and must never burn provider resolution or an
-    # outbound capability probe first.
-    if not isinstance(op.texts, list) or not all(
-            isinstance(t, str) for t in op.texts):
-        # A bare string (the natural misuse) or a non-string entry
-        # would surface the provider's error shape; the boundary
-        # refuses the caller-input face typed.
-        raise LLMKitRequestError(
-            "texts must be a list of strings; got "
-            f"{type(op.texts).__name__}" if not isinstance(op.texts, list)
-            else f"texts carries a non-string entry at index "
-            f"{next(i for i, t in enumerate(op.texts) if not isinstance(t, str))}")
+    # The eager door: caller input validates at the call, before
+    # provider resolution (the shared eager-door law).
+    op.validate()
     provider, model_name = client._resolve(op.model, capability=EMBED_CAPABILITY)
     _require_input_type_support(provider, op.input_type)
     max_retries, budget, backoff, full_model = client._resolve_retry(
@@ -358,20 +556,9 @@ def _execute_embed_sync(client: "ClientMixin", op: "_EmbedOp") -> list[list[floa
 
 async def _execute_embed_async(client: "AsyncLLMClient", op: "_EmbedOp") -> list[list[float]]:
     """Engine: async embed (asyncio.sleep backoff)."""
-    _check_input_type(op.input_type)
-    # The caller-input gate rides BEFORE resolution (the sync twin's
-    # hoist law): a bad payload is the caller's bug and never burns
-    # provider resolution first.
-    if not isinstance(op.texts, list) or not all(
-            isinstance(t, str) for t in op.texts):
-        # A bare string (the natural misuse) or a non-string entry
-        # would surface the provider's error shape; the boundary
-        # refuses the caller-input face typed.
-        raise LLMKitRequestError(
-            "texts must be a list of strings; got "
-            f"{type(op.texts).__name__}" if not isinstance(op.texts, list)
-            else f"texts carries a non-string entry at index "
-            f"{next(i for i, t in enumerate(op.texts) if not isinstance(t, str))}")
+    # The eager door: caller input validates at the call (the sync
+    # twin's hoist law).
+    op.validate()
     provider, model_name = client._resolve(op.model, capability=EMBED_CAPABILITY)
     _require_input_type_support(provider, op.input_type)
     max_retries, budget, backoff, full_model = client._resolve_retry(
@@ -392,17 +579,9 @@ async def _execute_embed_async(client: "AsyncLLMClient", op: "_EmbedOp") -> list
 
 def _execute_embed_images_sync(client: "ClientMixin", op: "_EmbedImagesOp") -> list[list[float]]:
     """Engine: local image embed (resolve + delegate; no retry loop)."""
-    # The caller-input gate rides BEFORE resolution (the embed texts
-    # hoist law): a bad payload is the caller's bug and never burns
-    # provider resolution first.
-    if not isinstance(op.images, list) or not all(
-            isinstance(x, bytes) for x in op.images):
-        # Same door law as embed texts: a non-list shape or a
-        # non-bytes entry refuses typed at the engine (the provider
-        # would surface a raw error deep past resolution).
-        raise LLMKitRequestError(
-            "embed_images() images must be a list of bytes "
-            "(got a non-list or a non-bytes entry)")
+    # The eager door: caller input validates at the call (the embed
+    # texts hoist law).
+    op.validate()
     provider, model_name = client._resolve(
         op.model, capability=EMBED_CAPABILITY
     )
@@ -411,18 +590,9 @@ def _execute_embed_images_sync(client: "ClientMixin", op: "_EmbedImagesOp") -> l
 
 async def _execute_embed_images_async(client: "AsyncLLMClient", op: "_EmbedImagesOp") -> list[list[float]]:
     """Engine: local image embed, async (resolve + delegate)."""
-    # The caller-input gate rides BEFORE resolution (the sync twin's
-    # hoist law): a bad payload is the caller's bug and never burns
-    # provider resolution first.
-    if not isinstance(op.images, list) or not all(
-            isinstance(x, bytes) for x in op.images):
-        # Same door law as embed texts: a non-list shape or a
-        # non-bytes entry refuses typed at the engine (the provider
-        # contract reads bytes; a raw provider error deep past
-        # resolution is the escape the taxonomy refuses).
-        raise LLMKitRequestError(
-            "embed_images() images must be a list of bytes "
-            "(got a non-list or a non-bytes entry)")
+    # The eager door: caller input validates at the call (the sync
+    # twin's hoist law).
+    op.validate()
     provider, model_name = client._resolve(
         op.model, capability=EMBED_CAPABILITY
     )
@@ -456,13 +626,10 @@ def _output_cap_kw(
     """
     from llmkit.output_cap import default_output_cap, output_cap_for
 
-    # options is per-call caller input (dict or None by the door's
-    # contract): a truthy non-dict would crash on options.get below
-    # before any provider code runs.
-    if options is not None and not isinstance(options, dict):
-        raise LLMKitRequestError(
-            f"options must be a dict or None; got {type(options).__name__}"
-        )
+    # The shared eager-door helper: the engine doors refuse malformed
+    # options at the call (op.validate); this defensive call keeps the
+    # direct-call face honest for test doubles and future callers.
+    _refuse_malformed_options(options)
     caller = next((options[k] for k in _CALLER_CAP_KEYS if options and options.get(k) is not None), None)
     row_cap = None if row is None else output_cap_for(provider.provider_key, row)
     if row_cap is not None and caller is not None:
@@ -506,7 +673,7 @@ def _message_size(message: Any) -> int:
     non-serializable face refuses typed, not with raw TypeError,
     while the cap is in force)."""
     import json as _json
-    from llmkit.messages import ImageBlock, TextBlock, ToolResultBlock, ToolUseBlock
+    from llmkit.messages import AudioBlock, ImageBlock, TextBlock, ToolResultBlock, ToolUseBlock
     content = message.content
     if isinstance(content, str):
         return len(content.encode("utf-8"))
@@ -515,6 +682,8 @@ def _message_size(message: Any) -> int:
         if isinstance(b, TextBlock):
             total += len(b.text.encode("utf-8"))
         elif isinstance(b, ImageBlock):
+            total += len(b.data)
+        elif isinstance(b, AudioBlock):
             total += len(b.data)
         elif isinstance(b, ToolResultBlock):
             total += len(b.content.encode("utf-8"))
@@ -565,6 +734,14 @@ def _check_audio_cap(client: "ClientMixin", audio: "bytes | list[bytes]") -> Non
     """Refuse oversize audio at the boundary,
     before provider resolution. The cap is ``ClientConfig.max_audio_bytes``."""
     cap = client._max_audio_bytes
+    # A None cap here means the construction door was bypassed
+    # (validate() refuses None): the boundary refuses typed rather
+    # than letting the len() comparison die TypeError.
+    if cap is None or isinstance(cap, bool) or not isinstance(cap, int) \
+            or cap < 1:
+        from llmkit.errors import LLMKitConfigurationError
+        raise LLMKitConfigurationError(
+            f"max_audio_bytes must be a positive integer, got {cap!r}")
     items = audio if isinstance(audio, list) else [audio]
     for i, item in enumerate(items):
         if not isinstance(item, bytes):
@@ -586,6 +763,9 @@ def _check_audio_cap(client: "ClientMixin", audio: "bytes | list[bytes]") -> Non
 def _execute_transcribe_sync(client: "ClientMixin", op: "_TranscribeOp") -> "TranscriptionResult | list[TranscriptionResult]":
     """Engine: local transcription (resolve + delegate; no retry loop)."""
     _check_audio_cap(client, op.audio)
+    # The eager door: the caller-input knobs refuse typed at the call,
+    # before any resolution.
+    op.validate()
     provider, model_name = client._resolve(
         op.model, capability=TRANSCRIBE_CAPABILITY
     )
@@ -598,6 +778,9 @@ def _execute_transcribe_sync(client: "ClientMixin", op: "_TranscribeOp") -> "Tra
 async def _execute_transcribe_async(client: "AsyncLLMClient", op: "_TranscribeOp") -> "TranscriptionResult | list[TranscriptionResult]":
     """Engine: local transcription, async (resolve + delegate)."""
     _check_audio_cap(client, op.audio)
+    # The eager door: caller input validates at the call (the sync
+    # twin's hoist law).
+    op.validate()
     provider, model_name = client._resolve(
         op.model, capability=TRANSCRIBE_CAPABILITY
     )
@@ -607,7 +790,7 @@ async def _execute_transcribe_async(client: "AsyncLLMClient", op: "_TranscribeOp
     return await provider.atranscribe(model_name, op.audio, options=options)
 
 
-def _speak_options(op: "_SpeakOp") -> dict[str, float] | None:
+def _speak_options(op: "_SpeakOp") -> "dict[str, Any] | None":
     """The per-render knobs that were actually set. A knob the caller
     left unset does not ride: the provider treats an absent knob as
     its engine default, never as an explicit 'unset' override."""
@@ -615,7 +798,7 @@ def _speak_options(op: "_SpeakOp") -> dict[str, float] | None:
     # type=float), but a library caller builds _SpeakOp directly -- a
     # non-numeric knob (or a bool flag) refuses typed here, never as
     # a piper-side conversion error.
-    knobs: dict[str, float] = {}
+    knobs: dict[str, Any] = {}
     if op.speed is not None:
         knobs["speed"] = op.speed
     if op.volume is not None:
@@ -624,6 +807,13 @@ def _speak_options(op: "_SpeakOp") -> dict[str, float] | None:
         knobs["sentence_pause_s"] = op.sentence_pause_s
     if op.comma_pause_s is not None:
         knobs["comma_pause_s"] = op.comma_pause_s
+    if op.voice is not None:
+        if not isinstance(op.voice, str) or not op.voice:
+            raise LLMKitRequestError(
+                "synthesis knob 'voice' must be a non-empty string, got "
+                f"{type(op.voice).__name__}"
+            )
+        knobs["voice"] = op.voice
     for knob_name, knob_value in (
         ("speed", op.speed),
         ("volume", op.volume),
@@ -648,16 +838,12 @@ def _execute_speak_sync(
     client: "ClientMixin", op: "_SpeakOp",
 ) -> "SynthesisResult":
     """Engine: local synthesis (resolve + delegate; no retry loop)."""
+    # The eager door: the text and every knob refuse typed at the call
+    # (the engine is the last caller-input door speak has).
+    op.validate()
     provider, model_name = client._resolve(
         op.model, capability=SPEAK_CAPABILITY
     )
-    if not isinstance(op.text, str) or not op.text:
-        # The engine is the last caller-input door speak has: a
-        # non-string text is the boundary's typed refusal, not a
-        # provider-internal TypeError deep past resolution.
-        raise LLMKitRequestError(
-            f"speak() text must be a non-empty string, got "
-            f"{type(op.text).__name__}")
     return provider.speak(
         model_name, op.text, options=_speak_options(op)
     )
@@ -667,19 +853,283 @@ async def _execute_speak_async(
     client: "AsyncLLMClient", op: "_SpeakOp",
 ) -> "SynthesisResult":
     """Engine: local synthesis, async (resolve + delegate)."""
+    # The eager door: caller input validates at the call (the sync
+    # twin's hoist law).
+    op.validate()
     provider, model_name = client._resolve(
         op.model, capability=SPEAK_CAPABILITY
     )
-    if not isinstance(op.text, str) or not op.text:
-        # The engine is the last caller-input door speak has: a
-        # non-string text is the boundary's typed refusal, not a
-        # provider-internal TypeError deep past resolution.
-        raise LLMKitRequestError(
-            f"speak() text must be a non-empty string, got "
-            f"{type(op.text).__name__}")
     return await provider.aspeak(
         model_name, op.text, options=_speak_options(op)
     )
+
+
+def _execute_generate_image_sync(
+    client: "LLMClient", op: "_GenerateImageOp",
+) -> "ChatResponse":
+    """Engine: sync image generation (resolve, row gate, retry loop).
+
+    The completion-family call carries the standard retry loop; the
+    per-call usage rides the returned response (the provider's
+    per-modality token face); the media epilogue records it.
+    The row gate types the refusal BEFORE any retry spend: a catalog
+    row whose ``image_output`` reads False is the caller's routing
+    error; an absent row carries no verdict (the provider's own face
+    decides).
+    """
+    # The eager door: the text and options refuse typed at the call,
+    # before any retry spend.
+    op.validate()
+    provider, model_name = client._resolve(
+        op.model, capability=IMAGE_GENERATION_CAPABILITY
+    )
+    row = client._row_for_request(provider.provider_key, model_name)
+    _check_message_cap(
+        client, provider, model_name,
+        [Message(Role.USER, op.text)], row=row,
+    )
+    row_caps = (row.capabilities or {}) if row is not None else None
+    if row_caps is not None and not row_caps.get(IMAGE_GENERATION_CAPABILITY, False):
+        raise LLMKitNotSupportedError(
+            provider=provider.provider_key,
+            capability=IMAGE_GENERATION_CAPABILITY,
+            hint=(
+                f"model {provider.provider_key}/{model_name} does not "
+                "declare image_output; pick a generation-capable model"
+            ),
+        )
+    # The edit face: the row's edit capability gates BEFORE the I/O
+    # (a doomed edit never pays the read), then the resolver (bytes
+    # pass, paths read + magic-sniff at the door) -- a row without
+    # image_edit takes text-only jobs.
+    edit_data: bytes | None = None
+    edit_mime: str | None = None
+    if op.input is not None:
+        _edit_input_gate(
+            (row.capabilities or {}) if row is not None else None,
+            provider.provider_key, model_name,
+        )
+        edit_data, edit_mime = _resolve_image_input(op.input)
+    max_retries, budget, backoff, full_model = client._resolve_retry(
+        op.retries, op.retry_budget, op.retry_backoff, provider, model_name
+    )
+
+    def _attempt(attempt: int, total_wait: float) -> "ChatResponse":
+        if edit_data is not None:
+            resp = provider.generate_image(
+                model_name, op.text, input=edit_data,
+                input_mime=edit_mime, options=op.options)
+        else:
+            resp = provider.generate_image(model_name, op.text, options=op.options)
+        _log_success_after_retry(
+            client._log, full_model, attempt, total_wait,
+            usage=resp.usage,
+        )
+        return resp
+
+    resp = _retry_loop_sync(
+        client._log, full_model, backoff, budget, max_retries, _attempt,
+        client_default_retries=client.default_retries,
+    )
+    # The media epilogue: the provider's per-modality usage face
+    # records like every other engine (uniform accounting). The
+    # learner skips the pair (messages=None) -- the estimator
+    # cannot model media input tokens (the prompt is not the
+    # billed face).
+    _record_and_learn_sync(
+        client, model_name, None, resp.usage,
+        tools=None, format_schema=None,
+        provider_key=provider.provider_key,
+        warning_fmt="generate_image() succeeded but record_usage raised: %s",
+    )
+    return resp
+
+
+async def _execute_generate_image_async(
+    client: "AsyncLLMClient", op: "_GenerateImageOp",
+) -> "ChatResponse":
+    """Engine: async image generation (same gate; asyncio backoff)."""
+    # The eager door: caller input validates at the call (the sync
+    # twin's hoist law).
+    op.validate()
+    provider, model_name = client._resolve(
+        op.model, capability=IMAGE_GENERATION_CAPABILITY
+    )
+    row = await asyncio.to_thread(
+        client._row_for_request, provider.provider_key, model_name
+    )
+    _check_message_cap(
+        client, provider, model_name,
+        [Message(Role.USER, op.text)], row=row,
+    )
+    row_caps = (row.capabilities or {}) if row is not None else None
+    if row_caps is not None and not row_caps.get(IMAGE_GENERATION_CAPABILITY, False):
+        raise LLMKitNotSupportedError(
+            provider=provider.provider_key,
+            capability=IMAGE_GENERATION_CAPABILITY,
+            hint=(
+                f"model {provider.provider_key}/{model_name} does not "
+                "declare image_output; pick a generation-capable model"
+            ),
+        )
+    # The edit face: the sync twin's gate-then-resolve -- the row
+    # gate runs on the loop thread (a catalog read already in hand),
+    # the read and sniff ride await-to-thread's executor, never the
+    # loop.
+    edit_data: bytes | None = None
+    edit_mime: str | None = None
+    if op.input is not None:
+        _edit_input_gate(
+            (row.capabilities or {}) if row is not None else None,
+            provider.provider_key, model_name,
+        )
+        edit_data, edit_mime = await asyncio.to_thread(
+            _resolve_image_input, op.input)
+    max_retries, budget, backoff, full_model = client._resolve_retry(
+        op.retries, op.retry_budget, op.retry_backoff, provider, model_name
+    )
+
+    async def _attempt(attempt: int, total_wait: float) -> "ChatResponse":
+        if edit_data is not None:
+            resp = await provider.agenerate_image(
+                model_name, op.text, input=edit_data,
+                input_mime=edit_mime, options=op.options
+            )
+        else:
+            resp = await provider.agenerate_image(
+                model_name, op.text, options=op.options
+            )
+        _log_success_after_retry(
+            client._log, full_model, attempt, total_wait,
+            usage=resp.usage,
+        )
+        return resp
+
+    resp = await _retry_loop_async(
+        client._log, full_model, backoff, budget, max_retries, _attempt,
+        client_default_retries=client.default_retries,
+    )
+    # The media epilogue (the sync twin's record law; the learner
+    # skipped, messages=None -- see the sync engine's comment).
+    await _record_and_learn_async(
+        client, model_name, None, resp.usage,
+        tools=None, format_schema=None,
+        provider_key=provider.provider_key,
+        warning_fmt="agenerate_image() succeeded but record_usage raised: %s",
+    )
+    return resp
+
+
+def _execute_generate_audio_sync(
+    client: "LLMClient", op: "_GenerateAudioOp",
+) -> "ChatResponse":
+    """Engine: audio generation (the lyria music face; same gates as
+    the image door, no edit arm)."""
+    # The eager door: caller input validates at the call (the sync
+    # twin's hoist law).
+    op.validate()
+    provider, model_name = client._resolve(
+        op.model, capability=AUDIO_GENERATION_CAPABILITY
+    )
+    row = client._row_for_request(provider.provider_key, model_name)
+    _check_message_cap(
+        client, provider, model_name,
+        [Message(Role.USER, op.text)], row=row,
+    )
+    row_caps = (row.capabilities or {}) if row is not None else None
+    if row_caps is not None and not row_caps.get(AUDIO_GENERATION_CAPABILITY, False):
+        raise LLMKitNotSupportedError(
+            provider=provider.provider_key,
+            capability=AUDIO_GENERATION_CAPABILITY,
+            hint=(
+                f"model {provider.provider_key}/{model_name} does not "
+                "declare audio_output; pick a music-capable model"
+            ),
+        )
+    max_retries, budget, backoff, full_model = client._resolve_retry(
+        op.retries, op.retry_budget, op.retry_backoff, provider, model_name
+    )
+
+    def _attempt(attempt: int, total_wait: float) -> "ChatResponse":
+        resp = provider.generate_audio(model_name, op.text, options=op.options)
+        _log_success_after_retry(
+            client._log, full_model, attempt, total_wait,
+            usage=resp.usage,
+        )
+        return resp
+
+    resp = _retry_loop_sync(
+        client._log, full_model, backoff, budget, max_retries, _attempt,
+        client_default_retries=client.default_retries,
+    )
+    # The media epilogue (the image engine's record law; the
+    # learner skipped, messages=None -- see the sync image
+    # engine's comment).
+    _record_and_learn_sync(
+        client, model_name, None, resp.usage,
+        tools=None, format_schema=None,
+        provider_key=provider.provider_key,
+        warning_fmt="generate_audio() succeeded but record_usage raised: %s",
+    )
+    return resp
+
+
+async def _execute_generate_audio_async(
+    client: "AsyncLLMClient", op: "_GenerateAudioOp",
+) -> "ChatResponse":
+    """Engine: async audio generation (the sync twin's gates; asyncio
+    backoff)."""
+    # The eager door: caller input validates at the call (the sync
+    # twin's hoist law).
+    op.validate()
+    provider, model_name = client._resolve(
+        op.model, capability=AUDIO_GENERATION_CAPABILITY
+    )
+    row = await asyncio.to_thread(
+        client._row_for_request, provider.provider_key, model_name
+    )
+    _check_message_cap(
+        client, provider, model_name,
+        [Message(Role.USER, op.text)], row=row,
+    )
+    row_caps = (row.capabilities or {}) if row is not None else None
+    if row_caps is not None and not row_caps.get(AUDIO_GENERATION_CAPABILITY, False):
+        raise LLMKitNotSupportedError(
+            provider=provider.provider_key,
+            capability=AUDIO_GENERATION_CAPABILITY,
+            hint=(
+                f"model {provider.provider_key}/{model_name} does not "
+                "declare audio_output; pick a music-capable model"
+            ),
+        )
+    max_retries, budget, backoff, full_model = client._resolve_retry(
+        op.retries, op.retry_budget, op.retry_backoff, provider, model_name
+    )
+
+    async def _attempt(attempt: int, total_wait: float) -> "ChatResponse":
+        resp = await provider.agenerate_audio(
+            model_name, op.text, options=op.options
+        )
+        _log_success_after_retry(
+            client._log, full_model, attempt, total_wait,
+            usage=resp.usage,
+        )
+        return resp
+
+    resp = await _retry_loop_async(
+        client._log, full_model, backoff, budget, max_retries, _attempt,
+        client_default_retries=client.default_retries,
+    )
+    # The media epilogue (the sync twin's record law; the learner
+    # skipped, messages=None -- see the sync image engine's
+    # comment).
+    await _record_and_learn_async(
+        client, model_name, None, resp.usage,
+        tools=None, format_schema=None,
+        provider_key=provider.provider_key,
+        warning_fmt="agenerate_audio() succeeded but record_usage raised: %s",
+    )
+    return resp
 
 
 def _refuse_unsupported_options(provider: Any, op: "_CompleteOp") -> None:
@@ -762,7 +1212,7 @@ def _execute_complete_stream_sync(
     call itself; the returned generator carries only the stream
     mechanics (first-chunk retry, session policy, clean-exit usage).
     """
-    validate_messages(op.messages)
+    op.validate()
     provider, model_name = client._resolve(op.model, capability=COMPLETE_CAPABILITY)
     _refuse_unsupported_options(provider, op)
     row = client._row_for_request(provider.provider_key, model_name)
@@ -862,7 +1312,7 @@ def _execute_complete_stream_async(
     eager part runs at the call (including the explicit-cap override
     refuse -- it needs no I/O), the async generator carries the
     async mechanics (first-chunk retry, async-for, aclose)."""
-    validate_messages(op.messages)
+    op.validate()
     provider, model_name = client._resolve(op.model, capability=COMPLETE_CAPABILITY)
     _refuse_unsupported_options(provider, op)
     # The EXPLICIT-override cap runs eagerly at the call (row=None --

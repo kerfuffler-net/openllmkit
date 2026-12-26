@@ -241,7 +241,8 @@ def _openai_response_to_chat(
         u = raw_usage if isinstance(raw_usage, dict) else {}
         _require_usage_shape(u, provider_key)
         # Canonical shape via the shared helper -- one home for the
-        # 6-key set instead of independent copies per extractor.
+        # 5-key set (CANONICAL_USAGE_KEYS) instead of independent
+        # copies per extractor.
         usage = empty_usage()
         usage["input_tokens"] = u.get(_WIRE_USAGE_PROMPT_TOKENS)
         usage["output_tokens"] = u.get(_WIRE_USAGE_COMPLETION_TOKENS)
@@ -258,10 +259,9 @@ def _openai_response_to_chat(
             details = u[_WIRE_USAGE_PROMPT_TOKENS_DETAILS]
             if isinstance(details, dict):
                 # OpenAI's automatic prompt caching reports cached_tokens
-                # here (in production for years; the old "leave as None
-                # for now" comment predated it landing -- stale, deleted).
-                # Field exists for cross-provider parity; honest None when
-                # the API omits it (prompts under the cache threshold).
+                # here. Field exists for cross-provider parity; honest
+                # None when the API omits it (prompts under the cache
+                # threshold).
                 usage["cached_input_tokens"] = details.get(_WIRE_USAGE_CACHED_TOKENS)
     # Include logprobs in the raw response for callers that need them.
     raw = data

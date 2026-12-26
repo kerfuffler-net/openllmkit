@@ -13,7 +13,7 @@ import asyncio
 
 from typing import Any, TYPE_CHECKING
 
-from llmkit.errors import LLMKitConfigurationError, LLMKitRequestError
+from llmkit.errors import LLMKitConfigurationError, LLMKitError, LLMKitRequestError
 from llmkit.providers.onnx.embed_io import _require_rel_cfg
 from llmkit.providers.onnx.provider_host import ProviderHost
 
@@ -58,7 +58,7 @@ class OnnxTranscriptionApi(ProviderHost):
                 f"{type(options).__name__}")
         opts = options or {}
         allowed = {"language"}
-        bad = sorted(set(opts) - allowed)
+        bad = sorted(str(k) for k in set(opts) - allowed)
         if bad:
             raise LLMKitRequestError(
                 f"transcribe() got unknown option(s) {bad}; accepted: "
@@ -95,20 +95,29 @@ class OnnxTranscriptionApi(ProviderHost):
         engine = self._transcriber_for(model)
         results: list[TranscriptionResult] = []
         for item in batch:
-            # The engine's (text, language, duration, note) tuple
-            # unpacks by NAME at the construction face: the fields
-            # bind to their own keyword, so a wire-tuple reordering
-            # cannot silently swap a duration into the note slot.
             try:
-                text, lang, duration, note = engine.transcribe(
+                raw = engine.transcribe(
                     item if isinstance(item, bytes) else bytes(item),
                     language=language,
                 )
+            except LLMKitError:
+                raise
+            except Exception as e:
+                # The engine call's typed net: a raw engine escape never
+                # crosses to the caller (the unpack's try carries its
+                # own tuple-shape face).
+                raise LLMKitError(
+                    f"transcribe() engine call failed "
+                    f"({type(e).__name__}): {e}"
+                ) from e
+            # The engine's (text, language, duration, note) return is
+            # a POSITIONAL tuple: this unpack binds by position; only
+            # the TranscriptionResult construction below binds by
+            # keyword. A non-4-tuple return refuses here, typed,
+            # naming the four fields the engine owes.
+            try:
+                text, lang, duration, note = raw
             except (TypeError, ValueError) as e:
-                # A malformed engine tuple (wrong arity, wrong
-                # types, or a non-iterable return) is a broken
-                # contract: the face is typed, naming the four
-                # fields the engine owes.
                 raise LLMKitRequestError(
                     f"transcribe() engine tuple malformed (expected "
                     f"text, language, duration, note): {e}"
@@ -209,11 +218,21 @@ class OnnxTranscriptionApi(ProviderHost):
                 WhisperTranscriber,
             )
 
-            engine = WhisperTranscriber(
-                encoder_path=str(encoder_path),
-                decoder_path=str(decoder_path),
-                tokenizer_path=str(tokenizer_path),
-                config=cfg,
-            )
+            try:
+                engine = WhisperTranscriber(
+                    encoder_path=str(encoder_path),
+                    decoder_path=str(decoder_path),
+                    tokenizer_path=str(tokenizer_path),
+                    config=cfg,
+                )
+            except Exception as e:
+                # A corrupt tokenizer.json, a graph load failure, a
+                # bad config row: typed at the lazy-load boundary like
+                # every engine constructor here (the synthesis
+                # voice's wrap is the precedent).
+                raise LLMKitConfigurationError(
+                    f"onnx provider: {model!r} transcription engine "
+                    f"failed to load ({type(e).__name__}): {e}"
+                ) from e
             self._transcribers[model] = engine
             return engine

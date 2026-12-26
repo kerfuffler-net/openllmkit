@@ -380,7 +380,7 @@ class TestOpenAIComplete:
         payload = client._transport._client.post.call_args.kwargs["json"]
         assert payload["max_tokens"] == 100
 
-    # -- Item 3: logprobs + top_logprobs passthrough -------------------------
+    # -- logprobs + top_logprobs passthrough -------------------------
 
     def test_logprobs_passthrough(self):
         """logprobs=True is forwarded in the request payload."""
@@ -446,7 +446,7 @@ class TestOpenAIComplete:
         resp = client.complete(CompletionRequest("gpt-4o", [Message(Role.USER, "hi")]))
         assert "_logprobs" not in resp.raw
 
-    # -- Item 4: extended usage extraction -----------------------------------
+    # -- extended usage extraction -----------------------------------
 
     def test_extended_usage_prompt_tokens_details(self):
         """prompt_tokens_details.cached_tokens IS promoted to the

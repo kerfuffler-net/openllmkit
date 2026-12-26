@@ -5,7 +5,7 @@ subcommands: ``chat``, ``complete``, ``embed``, ``embed-images``,
 ``estimate``, ``models``, ``providers``, ``speak``, ``transcribe``,
 ``bench``, ``version``.
 
-Install via ``pip install "llmkit[cli]"``. The ``prompt_toolkit``
+Install via ``pip install "openllmkit[cli]"``. The ``prompt_toolkit``
 dependency is required only for the ``chat`` REPL; all other
 subcommands work with stdlib alone.
 """
@@ -40,6 +40,13 @@ def _cmd_bench(opts: BenchOptions) -> int:
 
 # ---------------------------------------------------------------------------
 def main(argv: list[str] | None = None) -> int:
+    """The CLI entry point: build the parser, hook shell completion,
+    parse (a parse-interrupt prints ``[interrupted]`` and exits with
+    the interrupt code), honor ``--version``, configure logging at
+    the chosen level, and dispatch the subcommand handler. Returns
+    the process exit code; the uniform ``KeyboardInterrupt`` face
+    for every subcommand lives here.
+    """
     parser = build_parser()
     # Shell completions (bash/zsh) via argcomplete.
     # No-op unless the shell exports _ARGCOMPLETE_COMP_WORDS (i.e.

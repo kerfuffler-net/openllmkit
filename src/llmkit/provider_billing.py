@@ -50,13 +50,18 @@ def is_billing_signal(
     what the spec permits scanning.
     """
     if code is not None:
-        code_l = code.lower().strip()
-        if code_l in billing_codes:
+        # Both sides fold (the spec's case-insensitive match; the
+        # phrase stage folds both the same way).
+        codes_l = {c.lower().strip() for c in billing_codes}
+        if code.lower().strip() in codes_l:
             return True
     if message:
         msg_l = message.lower()
         for phrase in billing_phrases:
-            if phrase in msg_l:
+            # Both sides normalize (the code stage folds both; the
+            # phrase stage must match a lowercased message the same
+            # way).
+            if phrase.lower() in msg_l:
                 return True
     return False
 
@@ -85,15 +90,23 @@ def _classify_billing_error(
     is logged at debug level so new billing wording degrades visibly
     instead of silently.
     """
-    from llmkit.model_info import billing_vocabulary
-    if is_billing_signal(
-        code, message,
-        *billing_vocabulary(self.provider_key),
-    ):
+    try:
+        from llmkit.model_info import billing_vocabulary
+        matched = is_billing_signal(
+            code, message,
+            *billing_vocabulary(self.provider_key),
+        )
+    except Exception:
+        # Sanctioned rationale: classification must never fail (or
+        # wedge billing detection) because the vocabulary read is
+        # broken or misconfigured -- the same face the debug logger
+        # rides below; any failure here degrades to "not billing".
+        matched = False
+    if matched:
         return True
     try:
         _diag_logger.debug(
-            "unmatched 429 body (not classified as billing): %r",
+            "unmatched error body (not classified as billing): %r",
             message[:DEBUG_LOG_MAX_CHARS],
         )
     except Exception:

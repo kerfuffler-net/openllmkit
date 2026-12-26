@@ -31,7 +31,9 @@ llmkit speak TEXT [--tts-model M] [--speed F] [--volume F]
   human line.
 
 Usage errors (missing text, missing model, unwritable `--out`) exit
-2; engine errors surface through the shared debug handler. A speak
+2; engine errors surface through the shared debug handler; the
+full exit-code map is 230's opening contract (exit 3 = internal
+error). A speak
 call whose client returns a LIST (0 or >1 segments) is refused with
 exit 2 -- one utterance per call; the guard mirrors transcribe's
 defensive re-wrap. No

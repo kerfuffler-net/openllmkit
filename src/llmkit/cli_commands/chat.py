@@ -68,19 +68,17 @@ def _prepare_chat(opts: ChatOptions) -> ReplState | int | None:
     capability-check prelude does not require running the full REPL.
     """
     # Pre-call setup (system message, image pre-load, state
-    # init, capability check). The system and image loaders
-    # print their own stderr error and return None on failure;
-    # the caller bails with EXIT_USAGE_ERROR. The format-schema
-    # loader returns (value, error); the caller prints the
-    # error line verbatim.
-    system = load_chat_system(opts)
-    if system is None and opts.system_file:
-        # load_chat_system returns None only on a read
-        # failure (the case where --system-file is set but
-        # the file can't be read). If --system-file is not
-        # set, it returns args.system which may itself
-        # be None -- that's the "no system message" path,
-        # not an error.
+    # init, capability check). The loaders carry their contracts:
+    # system returns (value, error) with its own stderr line (the
+    # caller bails on the error face); the image loader prints its
+    # own stderr error and returns None on failure (the caller
+    # bails with EXIT_USAGE_ERROR); the format-schema loader
+    # returns (value, error); the caller prints the error line
+    # verbatim.
+    system, system_error = load_chat_system(opts)
+    if system_error is not None:
+        # The loader's own stderr line already rode; bail on the
+        # error face.
         return None
     image_queue = load_chat_images(opts)
     if image_queue is None:
@@ -98,12 +96,10 @@ def _prepare_chat(opts: ChatOptions) -> ReplState | int | None:
     if resolved_model:
         model = resolved_model
     else:
-        # The mock fallback is removed: interactive convenience
-        # is not worth synthetic replies under a real-provider
-        # configuration. Fail-closed like cmd_complete/cmd_embed.
-        # The mock stays reachable via --model mock/helmsman.
         print(
-            "Error: --model is required (or set LLMKIT_MODEL); "
+            "Error: no mock model is injected; --model (or LLMKIT_MODEL) "
+            "is required. The mock stays reachable via "
+            "--model mock/helmsman.",
             "e.g. ollama/llama3.2 or mock/helmsman",
             file=sys.stderr,
         )
@@ -121,7 +117,7 @@ def _prepare_chat(opts: ChatOptions) -> ReplState | int | None:
         # a provider-bucket failure keeps its bucket instead of
         # collapsing to the usage bucket. debug=True re-raises here,
         # keeping the traceback contract upstream.
-        return cli_handle_error_debug(e, bool(getattr(opts, "debug", False)))
+        return cli_handle_error_debug(e, opts.debug)
     state = ReplState(
         history=history_list,
         image_queue=image_queue,
@@ -182,18 +178,17 @@ def cmd_chat(opts: ChatOptions) -> int:
             continue
 
         # Slash-command? Dispatched to cli_slash.handle_slash_command,
-        # which returns a SlashResult. The REPL loop reads
-        # result.handled (skip-to-model if False, which never
-        # happens -- the dispatcher always returns handled=True)
-        # and result.should_quit (exit the REPL).
+        # which returns a SlashResult. The loop branches on
+        # result.should_quit (exit the REPL); the dispatcher
+        # routes every slash command (unknown commands ride
+        # the _cmd_unknown handler), so the loop continues.
         if line.startswith("/"):
             result = handle_slash_command(line, state)
             if result.should_quit:
                 return EXIT_OK
-            # handled=True always (the dispatcher routes unknown
-            # commands to the _cmd_unknown handler which prints
-            # the standard error and returns handled=True). So
-            # the loop always continues here.
+            # The dispatcher routes unknown commands to the
+            # _cmd_unknown handler (error printed, handled=True);
+            # the loop continues to its next iteration.
             continue
 
         # Regular user turn.

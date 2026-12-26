@@ -46,7 +46,6 @@ from llmkit.stream_template import _preflight, astream_template, stream_template
 from llmkit.messages import Message
 from llmkit.provider import LLMProvider, _apply_include_reasoning
 from llmkit.capabilities import ProviderCapabilities
-from llmkit.security import _refuse_cleartext
 from llmkit.types import ChatResponse, ResponseSchema, StreamChunk, ToolCall
 from llmkit.provider_billing import is_billing_signal
 from llmkit.providers.ollama.convert import (
@@ -259,7 +258,7 @@ def _step_ollama_stream_line(
             text=delta,
             raw=data,
             finish_reason=normalize_finish_reason(
-                "ollama", finish_reason, bool(pending_tool_calls)),
+                provider_key, finish_reason, bool(pending_tool_calls)),
             usage=usage,
             tool_calls=pending_tool_calls,
             final=True,
@@ -323,11 +322,9 @@ class OllamaProvider(OllamaModelsApi, LLMProvider):
         show_concurrency: int | bool | None = None,
         **_unused: Any,
     ) -> None:
-        if _unused:
-            raise TypeError(
-                f"OllamaProvider got unexpected keyword argument(s): "
-                f"{', '.join(sorted(_unused))}"
-            )
+        # Reject unknown kwargs so typos fail at construction
+        # rather than at first call. See LLMProvider._reject_unknown_kwargs.
+        self._reject_unknown_kwargs(_unused)
         super().__init__(
             timeout=timeout,
             stream_timeout=stream_timeout,
@@ -353,10 +350,6 @@ class OllamaProvider(OllamaModelsApi, LLMProvider):
         self._show_inflight: dict[str, Any] = {}
         # API key for Ollama cloud service. None for local Ollama (no auth).
         self.api_key = api_key or os.getenv("OLLAMA_API_KEY")
-        _refuse_cleartext(
-            self.base_url, self.api_key,
-            allow_insecure_http=allow_insecure_http,
-        )
         self.allow_insecure_http = allow_insecure_http
         # The /api/show fan-out concurrency: a constructor kwarg
         # with an OLLAMA_SHOW_CONCURRENCY env override and a default
@@ -507,11 +500,12 @@ class OllamaProvider(OllamaModelsApi, LLMProvider):
         )
 
     def _tags_models_field(self, data: dict[str, Any]) -> list[Any]:
-        """The one /api/tags ``models`` shape guard.
+        """The /api/tags ``models`` shape guard, three levels:
 
-        A non-dict body, a null value (key present, value null), or a
-        non-list would crash the caller with a raw AttributeError or
-        TypeError; this raises the typed LLMKitProviderError instead
+        the BODY must be an object, the ``models`` FIELD a list;
+        every ROW must be an object -- a scalar row would crash the
+        callers' ``m.get(name)`` reads with a raw AttributeError.
+        Any violation raises the typed LLMKitProviderError
         (list_models and list_models_full previously carried the same
         validation twice).
         """
@@ -569,8 +563,11 @@ class OllamaProvider(OllamaModelsApi, LLMProvider):
     def _request_fields(
         self, request: "CompletionRequest",
     ) -> tuple[Any, ...]:
-        """The one request-field extraction the four variants share
-        (adding a knob is one edit here, not four)."""
+        """The one request-field extraction the four variants share.
+        Adding a knob touches the return tuple here AND the 13-name
+        unpack at each of the four variant sites (kept in lockstep:
+        reordering the tuple would bind wrong values silently --
+        adjacent fields share compatible types)."""
         return (
             request.model,
             request.messages,
@@ -588,6 +585,16 @@ class OllamaProvider(OllamaModelsApi, LLMProvider):
         )
 
     def complete(self, request: "CompletionRequest") -> ChatResponse:
+        """Run a chat completion against Ollama.
+
+        The shared request-field extraction feeds the omission-proof
+        preflight: the cloud structured-output gate, URL/headers, and
+        the payload-builder/parse pair ride ``_complete_preflight``
+        before any wiring or network face. ``_do_complete`` runs the
+        transport call; ``_apply_include_reasoning`` then strips
+        ``ChatResponse.reasoning`` when ``include_reasoning`` asked
+        the honest no (the default is true for non-streaming).
+        """
         (model, messages, options, format_schema, tools, tool_choice,
          seed, stop, reasoning, include_reasoning, output_cap,
          model_info, structured_output) = self._request_fields(request)
@@ -668,7 +675,9 @@ class OllamaProvider(OllamaModelsApi, LLMProvider):
                     timeout=build_stream_timeout(self.stream_connect_timeout, self.stream_timeout),
                 ),
                 http_error=stream_http_error(self, model, options),
-                events=lambda resp: iter_ndjson_lines(resp),
+                events=lambda resp: iter_ndjson_lines(
+                    resp, provider_key=self.provider_key
+                ),
                 step_fn=lambda line: _step_ollama_stream_line(
                     line, self.provider_key, lc, pending_tool_calls,
                     include_reasoning=include_reasoning,
@@ -754,7 +763,9 @@ class OllamaProvider(OllamaModelsApi, LLMProvider):
                     timeout=build_stream_timeout(self.stream_connect_timeout, self.stream_timeout),
                 ),
                 http_error=stream_http_error(self, model, options),
-                events=lambda resp: aiter_ndjson_lines(resp),
+                events=lambda resp: aiter_ndjson_lines(
+                    resp, provider_key=self.provider_key
+                ),
                 step_fn=lambda line: _step_ollama_stream_line(
                     line, self.provider_key, lc, pending_tool_calls,
                     include_reasoning=include_reasoning,
@@ -841,6 +852,13 @@ class OllamaProvider(OllamaModelsApi, LLMProvider):
         return n
 
     def list_models(self) -> list[str]:
+        """List model names from the Ollama /api/tags face.
+
+        A non-2xx raises through ``_http_error`` (typed); transport
+        and OS faces land typed LLMKitProviderError. Returns the
+        sorted, deduplicated model names -- sorted + deduplicated
+        per the base listing contract.
+        """
         url = f"{self.base_url}{_API_TAGS_PATH}"
         try:
             resp = self._transport.get(url, headers=self._headers())
@@ -856,7 +874,18 @@ class OllamaProvider(OllamaModelsApi, LLMProvider):
         models = self._tags_models_field(data)
         return sorted(
             {
-                m.get("name", m.get("model", ""))
+                # The VALUE resolves against both fields, str-faced:
+                # an explicit {"name": null, "model": ...} row would
+                # hand a None into the set (dict.get only fills the
+                # default on an ABSENT key) and a truthy NON-string
+                # name would raw-TypeError sorted() -- the truthy
+                # string face decides on both sides.
+                m.get("name")
+                if isinstance(m.get("name"), str)
+                else (
+                    m.get("model")
+                    if isinstance(m.get("model"), str) else ""
+                )
                 for m in models
                 if m.get("name") or m.get("model")
             }
@@ -884,10 +913,12 @@ class OllamaProvider(OllamaModelsApi, LLMProvider):
         status = resp.status_code
         code, message = self._error_code_and_message(resp)
 
-        # 403 with a billing signal: the base maps 403 -> LLMKitAuthError, so
-        # intercept before delegating. Same shared signal check as the
-        # base 429 path (Ollama has no billing codes, so in practice
-        # this is the tight-phrase check on the error string field).
+        # 403: the shared billing-signal check runs first, before the
+        # base delegation; the base runs billing detection on 403 the
+        # same as on 429 (the errors.py contract), so this mirror is
+        # idempotent -- it just owns the decision before any base arm.
+        # (Ollama has no billing codes, so in practice this is the
+        # tight-phrase check on the error string field.)
         if status == 403:
             from llmkit.model_info import billing_vocabulary
             if is_billing_signal(

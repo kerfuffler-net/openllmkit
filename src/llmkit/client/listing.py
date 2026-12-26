@@ -64,6 +64,10 @@ class ListingMixin:
         return prov.list_models()
 
     def _list_models_full(self, provider: str | None = None) -> list[ModelInfo]:
+        """The live listing composed through the resolution ladder:
+        every live row rides ``llmkit.model_resolve.compose`` with
+        this client's per-provider consumer data; a live row returns
+        as-is when the ladder returns None (no consumer row)."""
         from llmkit.model_resolve import compose
 
         prov_key = self._listing_provider(provider)
@@ -100,7 +104,7 @@ class ListingMixin:
                 provider_keys = sorted(self._providers.keys())
             raise LLMKitConfigurationError(
                 _PING_NO_PROVIDER
-                + f" (configured providers: {provider_keys})"
+                + f" (providers built this session: {provider_keys})"
             )
         t0 = time.time()
         try:

@@ -1,12 +1,12 @@
 # 099 -- MockLLMProvider
 
-A deterministic, no-network provider for tests. Ships with four mock
+A deterministic, no-network provider for tests. Ships with five mock
 models so any package built on llmkit can run its full test suite
 without hitting a real LLM or spending API credits.
 
 ## Motivation
 
-The `MockLLMProvider` (in `src/llmkit/providers/mock/provider.py`) provides four
+The `MockLLMProvider` (in `src/llmkit/providers/mock/provider.py`) provides five
 mock models, async twins of every call method, named-field call
 records (`CallRecord`), and error simulation — a universal test
 stand-in.
@@ -54,6 +54,8 @@ class CallRecord:
     seed: int | None = None
     stop: list[str] | None = None
     texts: list[str] | None = None        # embed / aembed only
+    include_reasoning: bool | None = None  # recorded by the complete faces
+    structured_output: bool | None = None  # recorded by the complete faces
     response: Any = None                 # filled on success; type varies by method
     raised_error: BaseException | None = None  # filled on error
 ```
@@ -114,14 +116,14 @@ recording context, so a canned iterable that raises lands in
 re-raised WITHOUT recording -- a normal caller pattern, not an
 error.
 
-### Mock models
+### Mock models (helmsman, navigator, lookout, compass, canvas)
 
-Four predefined models with realistic metadata, served as LIVE
+Five predefined models with realistic metadata, served as LIVE
 PARTIAL ROWS (spec 050): the mock's translate returns them and
 the CLIENT composes each through resolve() -- never a final
-hardcoded `ModelInfo`. The names
-are nautical, short, and map to real provider archetypes without being
-obvious parodies.
+hardcoded `ModelInfo`. Four names are nautical, short, and map to
+real provider archetypes without being obvious parodies; `canvas`
+names the image carrier directly.
 
 | Model ID | Context Window | Max Output | Capabilities | Analog |
 |---|---|---|---|---|
@@ -129,30 +131,32 @@ obvious parodies.
 | `mock/navigator` | 200,000 | 8,192 | completion, tool_use, thinking | Claude Sonnet |
 | `mock/lookout` | 128,000 | 4,096 | completion, tool_use | Llama 3.2 |
 | `mock/compass` | — | — | embedding | text-embedding-3-small |
+| `mock/canvas` | 32,000 | 4,096 | completion, image_output | image-generation carrier |
 
 Each model is a partial live row carrying the fields populated
 above; the client's resolve() composes the final `ModelInfo`
 (spec 050).
-The `family` field is `"mock"` for all four. The `display_name` field
+The `family` field is `"mock"` for all five. The `display_name` field
 is the capitalized model name (e.g. `"Helmsman"`). The `raw` field is
 an empty dict.
 
-`list_models()` returns `["helmsman", "navigator", "lookout", "compass"]`
+`list_models()` returns `["helmsman", "navigator", "lookout", "compass",
+"canvas"]`
 -- plus, in sorted order and provider-prefix stripped, the model
 names seen in complete-family CALLS and the canned
 `responses["complete"]` entry's own model, that are
-not one of the four (`responses["list_models"]` scripts the
+not one of the five (`responses["list_models"]` scripts the
 method WHOLE instead -- it replaces the return verbatim and never
 feeds the seen-set). `list_models_full()` is scriptable whole:
 a `responses["list_models_full"]` entry returns verbatim (an
 exception raises like any scripted error; a value replaces the
-four+synthesized rows), else it returns the four
+five+synthesized rows), else it returns the five
 live partial rows (the CLIENT composes them through resolve(),
 spec 050; the provider only returns) and synthesizes rows for seen
 models
 (context window 128,000, max output 8,192, completion + tool_use)
 so the CLI capability check accepts custom test models. The
-four-only claim holds for a fresh mock with no scripted models.
+five-only claim holds for a fresh mock with no scripted models.
 
 The `provider_key` for all models is `"mock"`. When used via
 `LLMClient`, the client resolves `mock/helmsman` to the mock provider
@@ -180,9 +184,10 @@ ChatResponse(
 )
 ```
 
-Where `first_user_message` is the text content of the first user
-message in the `messages` list. If the message has no text (e.g.
-image-only), the fallback is `"(no text)"`.
+Where `first_user_message` is the first text-bearing user message in
+the `messages` list (the scan walks the list; an image-only first
+user message falls through to the next). When no user message
+carries text, the fallback is `"(no text)"`.
 
 **`complete_stream()`:**
 
@@ -209,7 +214,7 @@ No change from current implementation.
 
 **`list_models()` / `list_models_full()`:**
 
-Return the four mock models (see table above).
+Return the five mock models (see table above).
 
 ### Scripted mode
 
@@ -268,7 +273,7 @@ def my_response(*, model: str, messages: list[Message],
 | Return type | Behavior |
 |---|---|
 | `ChatResponse` | Used directly as the response |
-| `str` | Auto-wrapped in `ChatResponse(text=string, model=model, provider="mock", usage={}, finish_reason="stop", tool_calls=[], raw={})` |
+| `str` | Auto-wrapped in `ChatResponse(text=string, model=model, provider="mock", finish_reason="stop", tool_calls=[], raw={})` with the canonical empty usage dict (all five CANONICAL_USAGE_KEYS, None) |
 | `dict` | Treated as the dict shorthand (existing behavior) |
 | `BaseException` instance | Raised (enables per-call error simulation) |
 | `None` | Falls through to default deterministic response |
@@ -440,6 +445,13 @@ from llmkit.providers.mock import MockLLMProvider, CallRecord
 
 `CallRecord` is exported for type annotations in test code:
 
+The mock also implements `generate_image` / `agenerate_image` (spec 117):
+`responses["generate_image"]` scripts the response (a `ChatResponse`
+text value or an exception instance; anything else refuses
+`LLMKitConfigurationError`), and models whose row lacks the
+`image_output` capability refuse typed on the named-model faces. The
+default (unscripted) image response is deterministic, a `MediaBlock`.
+
 ```python
 def assert_complete_call(call: CallRecord) -> None:
     assert call.method == "complete"
@@ -450,8 +462,9 @@ def assert_complete_call(call: CallRecord) -> None:
 ```
 
 `close()` records a `CallRecord(method="close")` like any other
-call (it is the one method that appends directly, outside the
-`_record_call` context -- it has no error path).
+call -- it appends inline, and the two streaming twins do the same
+(their complete_stream/acomplete_stream append with their own locked
+inline append + BaseException filter, bypassing `_record_call`).
 
 ## What this spec does NOT cover
 
@@ -481,8 +494,8 @@ call (it is the one method that appends directly, outside the
 - `test_call_record_records_error`: `record.raised_error` is
   set on failure, `record.response` is `None`. `len(mock.calls)`
   reflects failed attempts.
-- `test_mock_models_list`: `list_models()` returns 4 model names.
-- `test_mock_models_full`: `list_models_full()` returns 4 partial
+- `test_mock_models_list`: `list_models()` returns 5 model names.
+- `test_mock_models_full`: `list_models_full()` returns 5 partial
   live rows; client-side resolve() composes them into ModelInfo with
   correct capabilities and context windows (provider returns
   partials only).

@@ -24,15 +24,18 @@ from llmkit.errors import (
 )
 from llmkit.capabilities import ProviderCapabilities
 from llmkit.constants import (
+    AUDIO_GENERATION_CAPABILITY,
     EMBED_CAPABILITY,
     EMBED_IMAGES_CAPABILITY,
+    IMAGE_GENERATION_CAPABILITY,
     SPEAK_CAPABILITY,
     TRANSCRIBE_CAPABILITY,
 )
 from llmkit.provider_errors import ProviderErrorMapping
 from llmkit.provider_models import ProviderModelListing
 import llmkit.provider_errors as _provider_errors
-from llmkit.transport import ProviderTransport
+from llmkit.security import _refuse_cleartext
+from llmkit.transport import DEFAULT_TIMEOUT_S, ProviderTransport
 
 # The error-body byte cap's import face: the alias's one home is
 # provider_errors (beside the bounded parse it serves); the module
@@ -72,6 +75,8 @@ T = TypeVar("T")
 _EMBED_IMAGES_HINT = "use a provider that supports image embeddings"
 _TRANSCRIBE_HINT = "use a provider that supports transcription"
 _SPEAK_HINT = "use a provider that supports speech synthesis"
+_IMAGE_HINT = "use a provider whose models declare the image_output capability"
+_AUDIO_HINT = "use a provider whose models declare the audio_output capability"
 # The capability names ride llmkit.constants' capability vocabulary
 # (imported above); the hint paragraphs are error-facing copy local
 # to this ABC.
@@ -105,8 +110,11 @@ class LLMProvider(
     implementing one raise
     :class:`llmkit.errors.LLMKitNotSupportedError` from the abstract
     method override): ``embed``, ``embed_images``, ``complete_stream``,
-    ``exact_tokens``, ``speak``, ``transcribe`` -- each with its async
-    twin. Model listing (``list_models``, ``list_models_full``,
+    ``exact_tokens``, ``speak``, ``transcribe``, ``generate_image``,
+    ``generate_audio`` --
+    each with its async twin (``exact_tokens`` is the one exception:
+    every shipped mechanism is a sync call, so there is no
+    ``aexact_tokens``). Model listing (``list_models``, ``list_models_full``,
     ``fetch_model_info``) rides every concrete provider.
 
     Shared infrastructure lives on composed objects: each concrete
@@ -140,7 +148,7 @@ class LLMProvider(
     #: (see :func:`capabilities_of`); the client refuses a knob that was never declared.
     capabilities: ProviderCapabilities = ProviderCapabilities()
 
-    def __init__(self, *, timeout: float = 300.0, stream_timeout: float = 900.0,
+    def __init__(self, *, timeout: float = DEFAULT_TIMEOUT_S, stream_timeout: float = 900.0,
                  stream_connect_timeout: float = 5.0) -> None:
         """Shared init for all providers.
 
@@ -233,7 +241,37 @@ class LLMProvider(
         ``__init__`` (validate-then-allocate). Kept as a
         provider method so subclass call sites read as provider behavior;
         the exactly-once enforcement lives on the transport.
+
+        The credentialed-call transport law applies here, at the
+        allocation seam: every wire provider's ``__init__`` ends past
+        its ``base_url``/``api_key`` resolution and opens no connection
+        before this face, so no provider can forget the refusal; the
+        guard's logic stays one-homed in :mod:`llmkit.security`, and
+        the client seam's audit re-derives the same verdict for
+        instances swapped past the constructors.
         """
+        # The checked contract: a wire provider resolves ``base_url``
+        # before this face. A credential is a non-empty string api_key;
+        # a credentialed provider whose endpoint is not on the
+        # recognized base_url is refused typed: the guard cannot verify
+        # a credentialed call whose endpoint it cannot read. A provider
+        # whose api_key is absent or not a string carries no recognized
+        # credential and passes.
+        api_key = getattr(self, "api_key", None)
+        base_url = getattr(self, "base_url", None)
+        if isinstance(base_url, str) and base_url:
+            _refuse_cleartext(
+                base_url,
+                api_key,
+                allow_insecure_http=getattr(self, "allow_insecure_http", False),
+            )
+        elif isinstance(api_key, str) and api_key:
+            raise LLMKitConfigurationError(
+                f"{type(self).__name__}: carries an api_key but no "
+                "recognized base_url; the transport guard cannot verify "
+                "a credentialed endpoint that is not on the recognized "
+                "attribute. Resolve base_url before _init_client."
+            )
         self._transport.init_client(client=client)
 
     @abstractmethod
@@ -241,8 +279,10 @@ class LLMProvider(
         """Run a chat completion against the provider.
 
         ``tools``: optional :class:`Tool` list; calls come back in
-        ``ChatResponse.tool_calls``. Streaming with tools is NOT
-        supported (see ``complete_stream``). ``format_schema``:
+        ``ChatResponse.tool_calls``. Streaming with tools is
+        provider-by-provider: ``complete_stream`` carries the support
+        set (anthropic/openai/ollama; the base default refuses tools
+        while streaming). ``format_schema``:
         :class:`ResponseSchema` (canonical) or dict (legacy
         magic-key form, deprecated). ``seed``/``stop``:
         deterministic sampling / stop sequences. ``tool_choice``:
@@ -260,6 +300,23 @@ class LLMProvider(
             capability=capability,
             hint=hint,
         )
+
+    def _reject_unknown_kwargs(self, unused: dict[str, Any]) -> None:
+        """The kwargs-validation law's ONE home (spec 094): an unknown
+        constructor kwarg is a typo or an obsolete param -- it fails at
+        construction with TypeError, never at first call. Providers call
+        this from their ``__init__`` with the ``**_unused`` dict bound in
+        the signature. The message (class name + sorted keys) is
+        byte-stable across providers, so per-provider pins hold.
+
+        Raises:
+            TypeError: with the offending kwarg names, sorted.
+        """
+        if unused:
+            raise TypeError(
+                f"{self.__class__.__name__} got unexpected keyword argument(s): "
+                f"{', '.join(sorted(unused))}"
+            )
 
     def _refuse_streaming(
         self,
@@ -424,6 +481,45 @@ class LLMProvider(
             SPEAK_CAPABILITY, _SPEAK_HINT
         )
 
+    def generate_image(
+        self, model: str, text: str, *,
+        input: bytes | None = None,
+        input_mime: str | None = None,
+        options: dict[str, Any] | None = None,
+    ) -> "ChatResponse":
+        """Generate an image and return it as the completion's media.
+
+        The wire is a completion: the answer carries media blocks on
+        ``ChatResponse.media`` beside any prose the model wrote.
+        Default: not supported -- the model row must declare
+        ``image_output`` (the engine gate refuses before any wire
+        call). Providers with generation-capable models override.
+        ``input`` present means the edit face: the engine hands the
+        resolved image bytes and their sniffed media type (a
+        provider never re-sniffs); ``None``/``None`` is the pure
+        generation face.
+        """
+        raise self._not_supported(
+            IMAGE_GENERATION_CAPABILITY, _IMAGE_HINT
+        )
+
+    async def agenerate_image(
+        self, model: str, text: str, *,
+        input: bytes | None = None,
+        input_mime: str | None = None,
+        options: dict[str, Any] | None = None,
+    ) -> "ChatResponse":
+        """Async image generation. Default: not supported.
+
+        Declared on the ABC so ``AsyncLLMClient`` can call it on any
+        provider without an AttributeError (same doctrine as aembed).
+        The ``input``/``input_mime`` pair is the edit face (the sync
+        twin's law); ``None``/``None`` is the generation face.
+        """
+        raise self._not_supported(
+            f"async {IMAGE_GENERATION_CAPABILITY}", _IMAGE_HINT
+        )
+
     async def aspeak(
         self, model: str, text: str, *,
         options: dict[str, Any] | None = None,
@@ -436,6 +532,37 @@ class LLMProvider(
         """
         raise self._not_supported(
             f"async {SPEAK_CAPABILITY}", _SPEAK_HINT
+        )
+
+    def generate_audio(
+        self, model: str, text: str, *,
+        options: dict[str, Any] | None = None,
+    ) -> "ChatResponse":
+        """Generate music/audio and return it as the completion's media.
+
+        The music-generation door (the audio_output capability): the
+        wire is a completion whose response carries one media block
+        on ``ChatResponse.media``. Distinct task, distinct door from
+        voice synthesis (``speak``/``SynthesisResult``). Default: not
+        supported -- the model row must declare ``audio_output`` (the
+        engine gate refuses before any wire call). Providers with
+        music-capable models override.
+        """
+        raise self._not_supported(
+            AUDIO_GENERATION_CAPABILITY, _AUDIO_HINT
+        )
+
+    async def agenerate_audio(
+        self, model: str, text: str, *,
+        options: dict[str, Any] | None = None,
+    ) -> "ChatResponse":
+        """Async audio generation. Default: not supported.
+
+        Declared on the ABC so ``AsyncLLMClient`` can call it on any
+        provider without an AttributeError (same doctrine as aembed).
+        """
+        raise self._not_supported(
+            f"async {AUDIO_GENERATION_CAPABILITY}", _AUDIO_HINT
         )
 
     # -------------------------------------------------------------------

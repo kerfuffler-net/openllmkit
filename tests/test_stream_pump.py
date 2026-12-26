@@ -1,8 +1,5 @@
-"""Tests for stream_pump SSE framing.
-
-Covers the critical double-yield bug in aiter_sse_lines.
-and basic sync/async parity for iter_sse_lines.
-"""
+"""Tests for stream_pump SSE framing: sync/async parity across chunk
+boundaries, the framing caps, the bare-CR tail, and the scan-cursor law."""
 
 from __future__ import annotations
 
@@ -105,8 +102,7 @@ def test_sync_malformed_json_raises():
 
 def test_sync_data_no_space_after_colon():
     # The SSE spec makes the space after the colon optional;
-    # ``data:{...}`` is the same field as ``data: {...}``. The old
-    # startswith("data: ") check silently dropped the space-less form.
+    # ``data:{...}`` is the same field as ``data: {...}``.
     lines = ["event:chunk", "data:{\"x\": 1}", ""]
     resp = _make_response(lines)
     events = list(iter_sse_lines(resp, provider_key="test"))
@@ -381,3 +377,206 @@ async def test_async_crlf_frames_match_the_sync_twin():
     events = [e async for e in aiter_sse_lines(resp, provider_key="test")]
     assert events[0].event_type == "a"
     assert events[0].data == {"v": 1}
+
+
+# --- The thin-shells contract (one bounded-rule home; shells thin) ---
+
+_THIN_SHELL_WIRE = (
+    b'\xef\xbb\xbf'
+    b'event: one\r\ndata: {"n": 1}\r\n\r\n'
+    b'data:{"n": 2}\n\r\n'
+    b'event: tail\rdata: {"n": 3}\r\r'
+    b'data: {"n": 4}\r\n\r\n'
+    b'data: [DONE]\n'
+)
+
+
+def _thin_shell_response(chunks: list[bytes]) -> httpx.Response:
+    """A streaming Response whose body arrives as the given chunks."""
+    return httpx.Response(
+        status_code=200,
+        content=iter(chunks),
+        headers={"content-type": "text/event-stream"},
+    )
+
+
+def _thin_shell_async_response(chunks: list[bytes]) -> httpx.Response:
+    """The async-face twin: httpx refuses async iteration on a sync
+    stream, so the async pins drive a real async generator body."""
+
+    async def _body():
+        for chunk in chunks:
+            yield chunk
+
+    return httpx.Response(
+        status_code=200,
+        content=_body(),
+        headers={"content-type": "text/event-stream"},
+    )
+
+
+def test_thin_shells_twin_parity_across_chunk_boundaries():
+    """The twins contract's behavioral half: the same wire driven through
+    the two shells at DIFFERENT chunk boundaries yields identical event
+    streams. Every bounded rule face rides the wire (BOM head, CRLF,
+    LF, bare CR mid-line and at tail, the space-less colon, multi-line
+    data, no-trailing-blank flush, the [DONE] sentinel); if any rule
+    lived in only one shell, its face would diverge here."""
+    one_byte = [
+        _THIN_SHELL_WIRE[i:i + 1] for i in range(len(_THIN_SHELL_WIRE))
+    ]
+    five_byte = [
+        _THIN_SHELL_WIRE[i:i + 5] for i in range(0, len(_THIN_SHELL_WIRE), 5)
+    ]
+    sync_events = list(
+        iter_sse_lines(_thin_shell_response(one_byte), provider_key="test")
+    )
+
+    async def _collect():
+        return [
+            e async for e in aiter_sse_lines(
+                _thin_shell_async_response(five_byte), provider_key="test"
+            )
+        ]
+
+    import asyncio
+    async_events = asyncio.run(_collect())
+
+    assert len(sync_events) == 5
+    assert sync_events[0] == _ev("one", {"n": 1})
+    assert sync_events[1] == _ev("message", {"n": 2})
+    assert sync_events[2] == _ev("tail", {"n": 3})
+    assert sync_events[3] == _ev("message", {"n": 4})
+    assert sync_events[4] == _done()
+    assert sync_events == async_events
+
+
+def test_thin_shells_shells_carry_no_rules():
+    """The twins contract's structural half, gate-owned: the two shells
+    may wire their source to the shared stepper and nothing else. If a
+    bounded rule (cap, scan, decode, BOM) returns to a shell body, this
+    pin trips -- new pump behavior belongs in the stepper home."""
+    import inspect
+    from llmkit import stream_pump
+
+    shell = inspect.getsource(stream_pump._iter_bounded_lines)
+    twin_shell = inspect.getsource(stream_pump._aiter_bounded_lines)
+    forbidden = (
+        "_MAX_LINE_BYTES", "_split_wire_line", "_decode_wire_line",
+        "_WIRE_BOM", "bytearray", ".decode(", "[3:]", "del buf",
+        "startswith(",
+    )
+    for name in shell, twin_shell:
+        for token in forbidden:
+            assert token not in name, (
+                f"shell drift: a bounded rule ({token}) rode a shell body; "
+                "the thin-shells contract keeps the stepper the one rule home"
+            )
+    assert "stepper" in shell
+    assert "stepper" in twin_shell
+    stepper_src = inspect.getsource(stream_pump._BoundedLineStepper)
+    for token in (
+        "_MAX_LINE_BYTES", "_split_wire_line", "_decode_wire_line", "_WIRE_BOM",
+    ):
+        assert token in stepper_src, (
+            f"the one home lost a rule: {token} is not in the stepper"
+        )
+
+
+def test_thin_shells_async_bare_cr_tail_matches_sync():
+    """The bare-CR tail face (a lone CR at stream end is a complete
+    terminator) rides the shared stepper, so the async twin obeys it
+    without spelling it twice."""
+    tail_wire = b'event: t\rdata: {"v": 1}\r'
+    sync_events = list(
+        iter_sse_lines(
+            _thin_shell_response([tail_wire]), provider_key="test"
+        )
+    )
+    assert sync_events == [_ev("t", {"v": 1})]
+
+    async def _collect():
+        return [
+            e async for e in aiter_sse_lines(
+                _thin_shell_async_response([tail_wire]), provider_key="test"
+            )
+        ]
+
+    import asyncio
+    assert asyncio.run(_collect()) == sync_events
+
+
+# --- the scan-cursor law (a chunked stream examines its bytes once) ---
+
+
+def test_scan_cursor_examines_each_byte_once(monkeypatch):
+    """The scan-cursor law: the retained tail is examined once. A long
+    line arriving across many small chunks would re-walk the whole
+    retained tail per chunk (quadratic in the tail length); the resume
+    cursor bounds the examined span to roughly one pass over the wire."""
+    import llmkit.stream_pump as sp
+
+    examined = {"bytes": 0}
+    real = sp._split_wire_line
+
+    def counting(buf, start=0):
+        examined["bytes"] += len(buf) - start
+        return real(buf, start)
+
+    monkeypatch.setattr(sp, "_split_wire_line", counting)
+    stepper = sp._BoundedLineStepper("test")
+    payload = "x" * 6000
+    wire = b"data: line-one\ndata: " + payload.encode() + b"\ndata: line-three\n"
+    chunks = [wire[i:i + 11] for i in range(0, len(wire), 11)]
+    lines = []
+    for chunk in chunks:
+        lines.extend(stepper.step(chunk))
+    lines.extend(stepper.final())
+    assert lines == [
+        "data: line-one",
+        "data: " + payload,
+        "data: line-three",
+    ]
+    # The long line's bytes ride one examination pass; a
+    # rescan-from-zero shape would be quadratic in the tail.
+    assert examined["bytes"] < 3 * len(wire)
+
+
+def test_scan_cursor_survives_consumed_lines_across_chunks():
+    """The del-shift law: bytes consumed in earlier chunks shift the
+    retained buffer and the stored resume cursor shifts with them -- a
+    stranded cursor names an index past the bytes the next chunk
+    appends and stops framing."""
+    from llmkit.stream_pump import _BoundedLineStepper
+
+    stepper = _BoundedLineStepper("test")
+    payload = "y" * 500
+    wire = (
+        'data: {"a": 1}\n'
+        'data: {"a": "' + payload + '"}\n'
+        'data: {"b": 2}\r'
+    )
+    chunks = [wire[i:i + 23].encode() for i in range(0, len(wire), 23)]
+    lines = []
+    for chunk in chunks:
+        lines.extend(stepper.step(chunk))
+    # The trailing bare CR completes at stream end (the tail face).
+    lines.extend(stepper.final())
+    assert lines == [
+        'data: {"a": 1}',
+        'data: {"a": "' + payload + '"}',
+        'data: {"b": 2}',
+    ]
+
+
+def test_bom_split_across_chunks_keeps_the_first_field():
+    """A BOM split across chunk edges (the strip fires once its third
+    byte lands, possibly after earlier bytes are already framed) is
+    stripped once and the first field survives."""
+    from llmkit.stream_pump import _BoundedLineStepper
+
+    stepper = _BoundedLineStepper("test")
+    lines = []
+    for chunk in (b"\xef", b"\xbb", b'\xbfdata: {"v": 1}\n'):
+        lines.extend(stepper.step(chunk))
+    assert lines == ['data: {"v": 1}']

@@ -17,7 +17,7 @@ from llmkit.errors import (
     LLMKitProviderError,
 )
 from llmkit.finish_reason import normalize_finish_reason
-from llmkit.types import ChatResponse, ToolCall
+from llmkit.types import ChatResponse, ToolCall, empty_usage
 
 if TYPE_CHECKING:
     import httpx
@@ -117,9 +117,10 @@ def _fold_input_tokens(u: dict[str, Any]) -> int | None:
             "(malformed payload)")
     # The cache parts validate BEFORE the early return: with
     # input_tokens absent (a real wire shape on some cache-heavy
-    # calls) the pre-cure loop was skipped entirely, so junk token
-    # counts went unvalidated and the fold returned None as if the
-    # row were absent. Both extractors ride this one helper.
+    # calls) the validation still runs, so junk token counts
+    # refuse instead of riding through, and a cache-only row
+    # still reads as an absent row rather than a partial
+    # package. Both extractors ride this one helper.
     _parts = (
         ("input_tokens", u.get("input_tokens")),
         ("cache_read_input_tokens", u.get("cache_read_input_tokens")),
@@ -202,13 +203,13 @@ def _canonical_usage(
     sse.py already imports); homing it in sse.py would drag the
     parse family into the event machinery.
     """
-    return {
-        "input_tokens": input_tokens,
-        "output_tokens": output_tokens,
-        "cached_input_tokens": cached_input_tokens,
-        "cache_creation_input_tokens": cache_creation_input_tokens,
-        "reasoning_tokens": reasoning_tokens,
-    }
+    usage = empty_usage()
+    usage["input_tokens"] = input_tokens
+    usage["output_tokens"] = output_tokens
+    usage["cached_input_tokens"] = cached_input_tokens
+    usage["cache_creation_input_tokens"] = cache_creation_input_tokens
+    usage["reasoning_tokens"] = reasoning_tokens
+    return usage
 
 
 def _anthropic_response_to_chat(

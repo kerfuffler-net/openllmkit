@@ -6,10 +6,23 @@ from llmkit.cli_helpers.capped_read import read_capped_file
 
 
 def default_cap() -> int:
-    """The audio byte cap the CLI enforces: ClientConfig's max_audio_bytes default."""
-    from llmkit import ClientConfig
+    """The audio byte cap the CLI enforces.
 
-    return int(ClientConfig.max_audio_bytes)
+    The CLI builds no ClientConfig, so the class attribute IS the
+    effective cap on both sides of the check (the client's own audio
+    gate reads the same default when no config sets one); a caller
+    may override per call via ``read_audio_file(max_bytes=...)``.
+    """
+    from llmkit import ClientConfig, LLMKitConfigurationError
+
+    cap = int(ClientConfig.max_audio_bytes)
+    if cap < 1:
+        # The config's validate() law: a non-positive cap rejects
+        # every non-empty input.
+        raise LLMKitConfigurationError(
+            f"max_audio_bytes must be a positive int, got {cap!r}"
+        )
+    return cap
 
 
 def read_audio_file(path: str, max_bytes: int | None = None) -> tuple[bytes | None, str | None]:
@@ -24,7 +37,18 @@ def read_audio_file(path: str, max_bytes: int | None = None) -> tuple[bytes | No
     (ClientConfig's max_audio_bytes default, overridable per call) and
     the error wording.
     """
-    cap = default_cap() if max_bytes is None else max_bytes
+    from llmkit import LLMKitConfigurationError
+
+    try:
+        cap = default_cap() if max_bytes is None else max_bytes
+        if isinstance(cap, bool) or not isinstance(cap, int) or cap < 1:
+            # An explicit cap rides the same law the client gate
+            # carries: bool is a flag, never a byte count; zero reads
+            # nothing and negatives are unbounded in the primitive.
+            raise LLMKitConfigurationError(
+                f"max_audio_bytes must be a positive integer, got {cap!r}")
+    except LLMKitConfigurationError as e:
+        return None, str(e)
     return read_capped_file(
         path,
         cap,

@@ -12,7 +12,7 @@ import asyncio
 
 from typing import Any, TYPE_CHECKING
 
-from llmkit.errors import LLMKitConfigurationError, LLMKitRequestError
+from llmkit.errors import LLMKitConfigurationError, LLMKitRequestError, LLMKitError
 from llmkit.providers.onnx.embed_io import _require_rel_cfg
 from llmkit.providers.onnx.provider_host import ProviderHost
 
@@ -61,16 +61,15 @@ class OnnxSynthesisApi(ProviderHost):
                 f"speak() options must be a dict, got "
                 f"{type(options).__name__}")
         opts = options or {}
-        allowed = {"speed", "volume", "sentence_pause_s",
-                   "comma_pause_s"}
-        bad = sorted(set(opts) - allowed)
+        allowed = ("speed", "volume", "sentence_pause_s",
+                   "comma_pause_s")
+        bad = sorted(str(k) for k in set(opts) - set(allowed))
         if bad:
             raise LLMKitRequestError(
                 f"speak() got unknown option(s) {bad}; accepted: "
                 f"{sorted(allowed)}"
             )
-        for name in ("speed", "volume", "sentence_pause_s",
-                     "comma_pause_s"):
+        for name in allowed:
             val = opts.get(name)
             if val is None:
                 continue
@@ -84,19 +83,38 @@ class OnnxSynthesisApi(ProviderHost):
                     f"speak() {name} must be finite and > 0, got {val}"
                 )
         speaker = self._speaker_for(model)
-        audio, duration_s = speaker.render(
-            text,
-            speed=opts.get("speed"),
-            volume=opts.get("volume"),
-            sentence_pause_s=opts.get("sentence_pause_s"),
-            comma_pause_s=opts.get("comma_pause_s"),
-        )
-        return SynthesisResult(
-            audio=audio,
-            model=model,
-            duration=duration_s,
-            sample_rate=speaker.sample_rate(),
-        )
+        try:
+            audio, duration_s = speaker.render(
+                text,
+                speed=opts.get("speed"),
+                volume=opts.get("volume"),
+                sentence_pause_s=opts.get("sentence_pause_s"),
+                comma_pause_s=opts.get("comma_pause_s"),
+            )
+        except LLMKitError:
+            raise
+        except Exception as e:
+            # A mid-render engine fault is typed at the boundary like
+            # embed()'s net -- a raw escape never crosses to the caller.
+            raise LLMKitError(
+                f"speak() synthesis render failed ({type(e).__name__}): {e}"
+            ) from e
+        try:
+            return SynthesisResult(
+                audio=audio,
+                model=model,
+                duration=duration_s,
+                sample_rate=speaker.sample_rate(),
+            )
+        except LLMKitError:
+            raise
+        except Exception as e:
+            # The result face (sample_rate reads the voice config) is
+            # typed at the boundary like the render.
+            raise LLMKitError(
+                f"speak() synthesis result failed "
+                f"({type(e).__name__}): {e}"
+            ) from e
 
     async def aspeak(
         self,

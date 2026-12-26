@@ -83,7 +83,7 @@ Cross-cutting CLI concerns:
 
 | Variable | Used by | Effect |
 |---|---|---|
-| `LLMKIT_MODEL` | `chat`, `complete` | Default model when `--model` is not passed. |
+| `LLMKIT_MODEL` | `chat`, `complete`, `estimate` | Default model when `--model` is not passed (both `estimate` tiers read it). |
 | `LLMKIT_EMBED_MODEL` | `embed`, `embed-images` | Default model when `--model` is not passed on the embed commands (embed-images resolves through the embed capability, spec 240). |
 | `LLMKIT_TRANSCRIBE_MODEL` | `transcribe` | Default model when `--transcribe-model` is not passed. There is no implicit default transcription model. |
 | `LLMKIT_SPEAK_MODEL` | `speak` | Default model when `--tts-model` is not passed. There is no implicit default synthesis model. |
@@ -125,11 +125,14 @@ when present
 (it is part of the typed error contract; it points the user at a
 provider that does support the requested capability). Stack
 traces ride only `--debug`. Non-`LLMKitError` exceptions classify
-by type: `ValueError`/`TypeError`/`OSError` (file not found, bad
+by type: `ValueError`/`OSError` (file not found, bad
 JSON schema) and `LLMKitConfigurationError`/`LLMKitRequestError`
-(the caller's mistake) exit 2 (usage error); `KeyError` and every
+(the caller's mistake) exit 2 (usage error); `TypeError` (a shape
+bug inside the library, not a usage face), `KeyError` and every
 other exception exit 3 (internal error).
-Ctrl-C is not an error: the one-shot commands exit 130 (the
-standard SIGINT code) and the REPL continues the session; the
-interrupt paths print `[interrupted]`. Per-command
+Ctrl-C is not an error for the one-shot commands: they print
+`[interrupted]` and exit 130 (the standard SIGINT code). In the
+chat REPL, Ctrl-C at the prompt ends the session ("Bye.", exit 0)
+and a Ctrl-C mid-turn prints `[interrupted]` with the session
+continuing. Per-command
 exit details ride the subcommand specs (220/230/240/275).

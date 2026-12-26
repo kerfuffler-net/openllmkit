@@ -23,8 +23,9 @@ Flags:
                        There is no mock default.
   --text               Print a compact table -- one row per text,
                        with the first 8 vector components shown
-                       for sanity-check and the vector length
-                       at the end. Default (no flag) is JSON.
+                       for sanity-check; the vector length
+                       (dim=) prints before the head components
+                       on each row. Default (no flag) is JSON.
   --json               Explicit synonym for the default JSON
                        output. Listed for clarity; not required.
 

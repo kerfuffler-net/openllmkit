@@ -1,8 +1,9 @@
 # 230 -- `llmkit complete`
 
 One-shot completion, prints the result, exits. Exit 0 on success,
-exit 1 on provider error, exit 2 on usage error (bad flags,
-missing file), configuration errors
+exit 1 on provider error, exit 3 on an internal error (an
+unexpected fault inside the tool), exit 2 on usage error (bad
+flags, missing file), configuration errors
 (`LLMKitConfigurationError` -- bad model string, no provider) and
 call-input errors (`LLMKitRequestError` -- a bad message/option
 shape for this call), exit
@@ -37,10 +38,15 @@ Flags: (see chat for shared flags)
                            Deltas are printed to stdout as they
                            arrive. Exit code 130 on interrupt.
   --format-schema PATH     Read a JSON Schema from PATH and pass
-                           as format_schema. Anthropic supports it
-                           (strict mode raises LLMKitNotSupportedError;
-                           non-strict injects a JSON-shape system
-                           prompt).
+                           as format_schema. The schema is always
+                           passed in strict mode; OpenAI supports
+                           strict structured output, Anthropic
+                           refuses it with LLMKitNotSupportedError
+                           (there is no non-strict escape on this
+                           flag -- pick a provider that supports
+                           it or encode the shape in the prompt).
+                           Files ride the shared text-read cap
+                           (1 MB).
   --seed N                 Sampling seed for reproducibility.
                            Provider support varies (Ollama honors
                            it; OpenAI best-effort). Default: not sent.
@@ -61,7 +67,9 @@ Flags: (see chat for shared flags)
                            usage, raw, finish_reason). With
                            --stream: the stream payload (text,
                            model, provider, finish_reason, usage,
-                           stream=true) -- no raw event field.
+                           stream=true) -- no raw event field;
+                           with --show-timing an elapsed_s field
+                           rides (the round(3)-second elapsed time).
 
 Examples:
   llmkit complete "What is 2+2?"

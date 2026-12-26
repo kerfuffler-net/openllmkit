@@ -562,8 +562,15 @@ class TestSlashCommandStateMutation:
         # No rebind needed: state.temperature reflects the change.
         assert s.temperature == 0.9
 
-    def test_model_mutation_visible_without_rebind(self):
+    def test_model_mutation_visible_without_rebind(self, monkeypatch):
         s = _make_state(model="ollama/llama3.2")
+        # The pre-flight under the fail-closed default needs a
+        # verifiable listing; this test's intent is the STATE
+        # MUTATION, not the check -- the door is stubbed out for
+        # the test's face.
+        monkeypatch.setattr(
+            "llmkit.cli_slash.check_model_capability",
+            lambda *a, **k: (True, ""))
         # Use a model that's not necessarily built -- the handler
         # only mutates state, doesn't actually swap providers for
         # the tests' default client. The test just verifies state.
@@ -594,11 +601,18 @@ class TestSlashArgStripping:
     ``rest``. The value-taking handlers must ``.strip()`` it, or a
     stray space corrupts the model name / file path."""
 
-    def test_model_trailing_space_stripped(self):
+    def test_model_trailing_space_stripped(self, monkeypatch):
         # Pre-fix, ``rest`` was "ollama/foo " (trailing space kept)
         # and state.model was set to the space-suffixed string, which
         # then failed the capability check on the next turn.
         s = _make_state(model="ollama/llama3.2")
+        # The pre-flight under the fail-closed default needs a
+        # verifiable listing; this test's intent is the ARG
+        # STRIPPING, not the check -- the door is stubbed out for
+        # the test's face.
+        monkeypatch.setattr(
+            "llmkit.cli_slash.check_model_capability",
+            lambda *a, **k: (True, ""))
         result = handle_slash_command("/model ollama/foo  ", s)
         assert result.handled and not result.should_quit
         assert s.model == "ollama/foo"

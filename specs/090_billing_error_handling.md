@@ -11,8 +11,9 @@ A dedicated billing classifier (`is_billing_signal` +
 (the provider-error extraction mixin) extracts the error
 primitives ONCE (`_error_code_and_message` ->
 `_code_and_message_from_body`) and routes the status codes through
-`_map_http_error(status=, code=, message=)` -- the public routing
-seam operating on pre-extracted primitives. Provider overrides
+`_map_http_error(status=, code=, message=)` -- the internal
+delegation helper operating on pre-extracted primitives (providers
+override `_http_error` for status routing, may delegate here). Provider overrides
 (`_http_error`) read the body once and delegate to the SAME
 `_map_http_error` on the extracted primitives, which is what makes
 "extraction exactly once" structural: Ollama's 403 branch and
@@ -294,13 +295,21 @@ LLMKitError
     │   LLMKitStreamTimeoutError extends it)
     └── LLMKitMalformedResponseError (truncated/malformed 200 body -- the
         retryable typed face; JSONDecodeError is its raw twin)
+└── LLMKitRequestError (caller/input faults -- never retried)
+    └── LLMKitStreamTextOverflowError (the max_stream_text caller-policy
+        abort, carries partial_text)
 ```
 
-`LLMKitAuthError`, `LLMKitRateLimitError`, `LLMKitQuotaError`, `LLMKitStreamError`, and
-`LLMKitMalformedResponseError` are all children of
-`LLMKitProviderError`. Existing code that catches `LLMKitProviderError` continues
-to work; callers that want to distinguish billing from rate limits
-catch `LLMKitQuotaError` directly. Retry classification follows spec 091:
+`LLMKitAuthError`, `LLMKitRateLimitError`, `LLMKitQuotaError`,
+`LLMKitStreamError`, and `LLMKitMalformedResponseError` are children
+of `LLMKitProviderError`. `LLMKitStreamTextOverflowError` (the
+max_stream_text caller-policy abort, never retried -- the retry
+policy still names it) subclasses `LLMKitRequestError` instead: a
+caller-policy abort is fixed by the caller (raise the cap), not by
+the wire. A handler that caught `LLMKitProviderError` to absorb
+stream aborts must catch `LLMKitStreamTextOverflowError` (or its new
+parent) separately; callers that want to distinguish billing from
+rate limits catch `LLMKitQuotaError` directly. Retry classification follows spec 091:
 `LLMKitQuotaError` is non-retryable, `LLMKitRateLimitError` is retryable.
 
 ## CLI behavior

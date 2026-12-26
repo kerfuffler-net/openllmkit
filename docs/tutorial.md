@@ -7,7 +7,7 @@ needed) unless a provider is named explicitly. The CLI tutorial is
 ## Install
 
 ```
-pip install openllmkit            # core (httpx + tiktoken)
+pip install openllmkit            # core (httpx)
 pip install "openllmkit[cli]"     # + prompt_toolkit REPL, argcomplete
 pip install "openllmkit[streaming]"  # + partialjson (streaming WITH tools)
 ```
@@ -239,7 +239,38 @@ local calls do not fail transiently) and record no token usage;
 `embed` accepts the shared retry options, `embed_images` does not.
 See [reference](reference.md) for the full synthesis and
 transcription knob set (`speed`, `volume`, `sentence_pause_s`,
-`comma_pause_s`; `language`).
+`comma_pause_s`, `voice`; `language`).
+
+## Media generation
+
+Image and audio generation ride the completion wire on
+generation-capable model rows (the bundled Gemini image models and
+Lyria audio models today). Each door gates on the model row's
+capability face before any wire call or spend:
+
+```python
+resp = client.generate_image(
+    "A watercolor of the harbor",
+    model="gemini/gemini-3-pro-image",   # row declares image_output
+)
+block = resp.media[0]   # MediaBlock: .media_type (e.g. "image/png"), .data (bytes)
+
+# The edit face: input takes image bytes or a file path; the row must
+# also declare image_edit
+resp = client.generate_image("Make the sky stormy", input="harbor.png",
+                             model="gemini/gemini-3-pro-image")
+
+# The music door: the row must declare audio_output -- a distinct
+# task from voice synthesis (speak)
+resp = client.generate_audio("An upbeat synthwave loop, 30 seconds",
+                             model="gemini/lyria-3.5")
+```
+
+`.media` is `list[MediaBlock]` -- the provider-named MIME plus raw
+bytes (the library never re-encodes), honest empty when the turn
+carried no media; text and media mix in one reply. Both doors follow
+the completion default chain for `model` and carry async twins
+(`agenerate_image`, `agenerate_audio`).
 
 ## Cost tracking
 
@@ -300,8 +331,11 @@ profiles can be supplied with a consumer drop file: JSON with a top-level
 `schema_version` and a `models` table (optionally a top-level
 `reasoning` block), pointed at `ClientConfig(model_data_files=[...])`
 — a list of paths or `{provider: [paths]}`; with `model_data_dir`
-set, every path must resolve inside it. Validation is strict
-schema-v2 and lazy (a shipped profile is only re-checked when a
-lookup touches it); the file gap-fills the bundled tables, a
-consumer profile may shadow a shipped name, and a missing drop file
-changes no bundled answer.
+set, every path must resolve inside it. Validation pins the
+loader's current schema version and refuses others typed; validation
+is lazy (a shipped profile is only re-checked when a lookup touches
+it); the file gap-fills the bundled tables, a consumer profile may
+shadow a shipped name, and a missing drop file changes no bundled
+answer. Paths are confined by default (`confine_model_data=True`):
+an absolute path without `model_data_dir` refuses at construction;
+pass `confine_model_data=False` to opt out.

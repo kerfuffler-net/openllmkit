@@ -8,8 +8,8 @@ import traceback
 from typing import TYPE_CHECKING, Any, Iterator
 
 from llmkit import (
-    ChatResponse, ImageBlock, Message, Role, TextBlock, ToolCall,
-    ToolResultBlock, ToolUseBlock,
+    ChatResponse, ContentBlock, ImageBlock, Message, Role, TextBlock,
+    ToolCall, ToolUseBlock,
 )
 
 from llmkit.cli_helpers.images import (
@@ -28,9 +28,13 @@ if TYPE_CHECKING:
     from llmkit.cli_state import ReplState
 
 
-def load_chat_system(opts: ChatOptions) -> str | None:
+def load_chat_system(opts: ChatOptions) -> tuple[str | None, str | None]:
     """Resolve the REPL's system message from ``--system`` or
     ``--system-file``.
+
+    Returns ``(system, error)``: the text-or-None beside the read
+    failure's message; ``error`` is None on the no-system-message
+    face.
     """
     system: str | None = opts.system
     if opts.system_file:
@@ -53,13 +57,15 @@ def load_chat_system(opts: ChatOptions) -> str | None:
             # The helper's contract: (None, err) with the reason in err.
             assert err is not None
             print(err, file=sys.stderr)
-            return None
+            return None, err
         try:
             system = data.decode("utf-8")
         except UnicodeDecodeError as e:
-            print(f"Error: cannot read system file: {e}", file=sys.stderr)
-            return None
-    return system
+            err = f"Error: cannot read system file: {e}"
+            print(err, file=sys.stderr)
+            return None, err
+        return system, None
+    return system, None
 
 
 def load_chat_images(opts: ChatOptions) -> list[ImageBlock] | None:
@@ -107,7 +113,7 @@ def _assistant_message(
     """
     if not tool_calls:
         return Message(Role.ASSISTANT, text)
-    content: list[TextBlock | ImageBlock | ToolUseBlock | ToolResultBlock] = []
+    content: list[ContentBlock] = []
     if text:
         content.append(TextBlock(text=text))
     for tc in tool_calls:

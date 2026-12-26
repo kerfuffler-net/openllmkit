@@ -70,16 +70,23 @@ the id itself; consumers that must not act on guesses check `source`.
 - `vision` -- accepts image input
 - `embedding` -- produces embeddings
 - `embed_images` -- local image embeddings (onnx provider, spec 106)
-- `transcription` -- audio -> text (onnx provider, spec 106)
+- `transcription` -- audio -> text (onnx provider, spec 106; ONNX's
+  original spelling -- the CLI grades it beside `audio_transcribe`)
 - `tool_use` -- supports function / tool calling
 - `thinking` -- supports extended thinking / reasoning
 - `code_execution` -- can execute code
 - `structured_output` -- JSON-mode / schema-constrained output
-- `audio` -- audio input / output
+- `audio_transcribe` -- audio input -> text (the transcribe door)
+- `audio_speak` -- audio output (the speak/synthesis door)
 - `pdf` -- PDF input
+- `image_output` -- generated-image bytes on the response face (spec 117)
 
 Every field is always present in the `capabilities` dict (defaults to
 `False`), so consumers can query `info.capabilities.get("vision", False)`.
+The audio keys name a model's audio DIRECTION (`audio_transcribe`:
+input; `audio_speak`: output). Which endpoint serves a direction is
+the provider's wire fact: the CLI grades door support from these keys,
+and a wire that does not serve the direction refuses the call.
 New fields are added to `CAPABILITY_FIELDS`; providers translate their
 native flags to the canonical name.
 
@@ -110,7 +117,9 @@ argument, and never fills a gap. Missing means absent; the client's
 - **Ollama:** `GET /api/tags` then `POST /api/show` per model. The
   `capabilities` array maps `completion`, `vision`, `embedding`,
   `tools` -> `tool_use`, `thinking`, `insert` -> `completion`,
-  `audio`. When the payload carries a non-empty
+  `audio` -> `audio_transcribe` (the audio-INPUT face; Ollama has no
+  speak wire, so `audio_speak` is never set from its payloads). When
+  the payload carries a non-empty
   `capabilities` array the row is marked `exhaustive`: a flag the array does
   not list is genuinely absent (embedding-only models stay
   `completion: False`). An EMPTY array stays non-exhaustive (the
@@ -210,11 +219,18 @@ Seams and honesty:
 - `ModelInfoLookup` is data access only (below); rung selection and field
   merging live in `resolve()` and nowhere else.
 - **Failure honesty, two states.** A live-fetch failure raises from the
-  provider's hook; the resolution ladder catches `Exception` on that
-  call (a caller-supplied hook may surface bare programming bugs too),
-  logs a WARNING, and resolves from the remaining rungs -- both faces
-  degrade identically. That DEGRADED row is marked to the caching
-  caller and NOT cached: the next call retries the live fetch. A `None`
+  provider's hook; the resolution ladder catches the typed
+  transport/decode net on that call (the provider/transport error
+  family plus the httpx/decode wire faces; one home,
+  `_TRANSPORT_DECODE_NET`), logs a WARNING, and resolves from the
+  remaining rungs -- degrading only true outage faces. The
+  remaining typed faces (configuration, request, lifecycle,
+  json-parse, not-supported) propagate from the
+  boundary: the caching caller logs them at ERROR and serves the
+  bundled composition on that request (never failing the completion),
+  and a degraded row is marked to the caching caller and NOT cached:
+  the next call retries the live fetch. Programming-shaped errors
+  propagate bare (a hook bug is not a transport failure). A `None`
   from the provider is the server's honest negative ("not there") and
   the ladder continues; it is cached as a normal result. A hook raising
   its own `BaseException` (the kill-switch face) propagates.
@@ -236,9 +252,11 @@ Seams and honesty:
   CLI `sampling_deprecated` check (`cli_helpers/model_parsing.py`; the CLI
   layer may not import `model_resolve`). The door's public module-level read
   helpers ride the same allowlist: `bundled_model_ids(provider)`,
-  `bundled_prefix_matches(provider, prefix, model_id)`, and
-  `billing_vocabulary(provider)`. Adding to the list needs the
-  maintainer's explicit approval.
+  `bundled_prefix_matches(provider, prefix, model_id)`,
+  `billing_vocabulary(provider)`, and `bundled_model_row(provider,
+  model_id)` (the per-model fact read outside the ladder -- the
+  CLI capability check's bundled-verification rung). Adding to
+  the list needs the maintainer's explicit approval.
 
 ### Cache ownership
 
@@ -248,13 +266,9 @@ trip, successful (non-degraded) results only. Providers hold only
 transport-level memoization (an HTTP fetch cache, bounded, single-flight);
 they never cache a resolved or merged row.
 
-During a metadata OUTAGE the client adds an ATTEMPT-SPACED STAND-DOWN
-beside that cache: the client keeps a last-known-row memo per
-(provider, model) and, on degraded resolutions, serves it for a few
-calls between spaced live attempts instead of refetching per
-request. The memo is NOT a cache entry — the resolve-once law
-(successful, non-degraded results only) is untouched; the memo only
-spaces the outage's refetches.
+A degraded (outage) resolution caches nothing by design: the
+resolve-once law admits successful, non-degraded results only, so
+every call during an outage retries the live fetch (pinned).
 
 ### Consumer data (`ConsumerModelData`)
 
@@ -419,7 +433,7 @@ curated data rather than logic lives in this file.
   "provider": "openai",
   "defaults": { "completion": true, "tool_use": true },
   "families": [
-    { "prefix": "whisper", "capabilities": { "completion": false, "audio": true }, "complete": true },
+    { "prefix": "whisper", "capabilities": { "completion": false, "audio_transcribe": true }, "complete": true },
     { "prefix": "o1", "capabilities": { "tool_use": false, "thinking": true } }
   ],
   "error_taxonomy": {
@@ -494,7 +508,9 @@ face and on the next-highest above it; max the vendor's highest. `structured_out
   loader is the enforcement point, not the CI test;
   `test_bundled_json_schema.py` additionally asserts the canonical
   vocabulary on the shipped data).
-- `provider` (str, optional, defaults to the filename prefix).
+- `provider` (str, optional, defaults to the filename prefix). A declared
+  value that disagrees with the load key is a hard load error: the
+  per-provider extra-key allowlist depends on the load identity.
 - `defaults` (dict[str, bool], required in bundled files): the capability
   flags an UNKNOWN model gets when no rung declares them. An explicit trust
   decision, not data. Absent keys default to `False`.
@@ -557,6 +573,7 @@ class ModelInfoLookup:
     def defaults(self) -> dict[str, bool]: ...
     def iter_models(self) -> Iterator[ModelInfo]: ...
     def billing_codes(self) -> frozenset[str]: ...                 # spec 090
+    def billing_phrases(self) -> tuple[str, ...]: ...              # spec 090
     def fallthrough_max_tokens(self) -> int | None: ...
     def minimum_output_cap(self) -> dict[str, int] | None: ...
     def reload(self) -> None: ...

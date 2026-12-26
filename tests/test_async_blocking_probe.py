@@ -101,11 +101,13 @@ def test_async_twins_return_what_the_sync_methods_return(mock_config):
 def test_aresolve_model_info_does_not_block_and_matches_sync(mock_config, monkeypatch):
     import llmkit.model_resolve as _mr
 
+    from llmkit.model_resolve import ResolveOutcome
+
     def slow_resolve(prov, model, **kw):
         time.sleep(BLOCK_S)
-        return None
+        return ResolveOutcome(info=None, degraded=False)
 
-    monkeypatch.setattr(_mr, "resolve", slow_resolve)
+    monkeypatch.setattr(_mr, "resolve_outcome", slow_resolve)
     client = _client(mock_config)
 
     async def scenario() -> float:

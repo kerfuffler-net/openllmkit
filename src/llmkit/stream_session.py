@@ -19,6 +19,7 @@ from llmkit.errors import (
     LLMKitConfigurationError,
     LLMKitLifecycleError,
     LLMKitNotSupportedError,
+    LLMKitProviderError,
     LLMKitQuotaError,
     LLMKitRateLimitError,
     LLMKitRequestError,
@@ -141,7 +142,12 @@ class _StreamSession:
         errors) -- is wrapped in a NEW ``LLMKitStreamError`` with
         ``partial_text``; the call site preserves the original as
         ``__cause__``, so the typed identity stays recoverable off
-        the chain. The stream boundary reports stream failures: a
+        the chain. The wrapped stream error carries the ORIGINAL
+        provider status and any declared retryability on the original
+        (the retry classifier reads the truth: a permanent 4xx stays
+        non-retryable, a transport face keeps its retryable read, a
+        declared non-retryable deterministic bug stays non-retryable).
+        The stream boundary reports stream failures: a
         caller needing the original type reads the cause.
         """
         if isinstance(error, (LLMKitStreamTimeoutError, LLMKitStreamError)):
@@ -159,7 +165,21 @@ class _StreamSession:
             # avoids the double ``[provider]`` prefix that a
             # ``str(error)``-based reconstruction would add (the
             # StreamTimeout error string already carries it).
-            error.partial_text = self.partial_text + (error.partial_text or "")
+            if getattr(error, "_llmkit_merged_once", False):
+                # Merged exactly once on a prior session: the identity
+                # the caller pinned stays, and neither the text nor
+                # the traceback re-touches (a reused scripted error
+                # never accumulates session buffers). The first
+                # session's merged payload stays the recovery face.
+                return error
+            error.partial_text = self.partial_text + (
+                error.partial_text or "")
+            # The merge stamps its instance (an exception carries its
+            # own __dict__): a scripted error reused across streams
+            # merges at most once, identity by construction -- no
+            # hash/equality face or module-side table rides the
+            # check, and a fresh instance is unstamped and merges.
+            error._llmkit_merged_once = True
             return error
         if isinstance(
             error,
@@ -176,13 +196,25 @@ class _StreamSession:
             # never as a status-None stream error the retry table
             # would call retryable.
             return error
-        return LLMKitStreamError(
-            self.provider_key, None,
+        original_status = (
+            error.status if isinstance(error, LLMKitProviderError) else None
+        )
+        original_declared = (
+            getattr(error, "retryable", None)
+            if isinstance(error, LLMKitProviderError) else None
+        )
+        wrap = LLMKitStreamError(
+            self.provider_key, original_status,
             f"stream error: {error}",
             # The recovery payload rides whole: the session buffer is
             # the caller's recovery face (content, never capped).
             partial_text=self.partial_text,
         )
+        # A declared classification on the original rides the wrap:
+        # the retry decision reads the truth, not the status alone.
+        if original_declared is not None:
+            wrap.retryable = original_declared
+        return wrap
 
     def usage_to_record(self) -> dict[str, Any] | None:
         """Usage to record at stream end, or None.

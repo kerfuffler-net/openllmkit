@@ -22,6 +22,7 @@ from __future__ import annotations
 from llmkit.request import CompletionRequest
 
 import json
+import logging
 import os
 import threading
 from pathlib import Path
@@ -42,6 +43,8 @@ from llmkit.providers.onnx.embed_io import (
 from llmkit.providers.onnx.embedding_api import OnnxEmbeddingApi
 from llmkit.providers.onnx.transcription_api import OnnxTranscriptionApi
 from llmkit.providers.onnx.synthesis_api import OnnxSynthesisApi
+
+_log = logging.getLogger("llmkit.providers.onnx")
 
 
 class OnnxProvider(OnnxEmbeddingApi, OnnxTranscriptionApi, OnnxSynthesisApi, LLMProvider):
@@ -171,10 +174,10 @@ class OnnxProvider(OnnxEmbeddingApi, OnnxTranscriptionApi, OnnxSynthesisApi, LLM
     def _load_recipes(self) -> None:
         """Load the bundled recipe table (io contracts / task_config).
 
-        A corrupt file is a broken install, not a degrade: fail
-        loud and typed. The documented missing-file degrade stays
-        (an explicit recipe entry is then required, fail-loud at
-        call time).
+        A missing OR corrupt table is an install-integrity fault,
+        not a degrade: both fail loud and typed at load time. No
+        constructor override exists -- an alternate table is a
+        post-construction ``_recipes`` replacement.
         """
         # provider.py lives at llmkit/providers/onnx/ -- the data
         # dir is llmkit/data/, two parents up from this file's dir.
@@ -250,6 +253,13 @@ class OnnxProvider(OnnxEmbeddingApi, OnnxTranscriptionApi, OnnxSynthesisApi, LLM
                 raise LLMKitConfigurationError(
                     f"onnx provider: {mid!r} task_config is "
                     f"{type(_cfg).__name__}, not a mapping")
+            if io is not None and not isinstance(io, dict):
+                # A scalar io block ("io": "clip") crashes the .get()
+                # reads below with a bare AttributeError: the shape gate
+                # extends to the io block itself.
+                raise LLMKitConfigurationError(
+                    f"onnx provider: {mid!r} io block is "
+                    f"{type(io).__name__}, not a mapping")
             if io is None and t_task is None:
                 # A bare id (neither io block nor task) carries
                 # nothing to validate: the skip stays.
@@ -268,14 +278,37 @@ class OnnxProvider(OnnxEmbeddingApi, OnnxTranscriptionApi, OnnxSynthesisApi, LLM
                 # carry no io contract: the transform checks below
                 # have nothing to read.
                 continue
+            _inp = io.get("input")
+            if _inp is not None and not isinstance(_inp, dict):
+                raise LLMKitConfigurationError(
+                    f"onnx provider: {mid!r} io.input is "
+                    f"{type(_inp).__name__}, not a mapping")
+            _out = io.get("output")
+            if _out is not None and not isinstance(_out, dict):
+                raise LLMKitConfigurationError(
+                    f"onnx provider: {mid!r} io.output is "
+                    f"{type(_out).__name__}, not a mapping")
+            if isinstance(_inp, dict):
+                _tensor = _inp.get("tensor")
+                if _tensor is not None and not isinstance(_tensor, dict):
+                    # The tensor block is the contract's deepest face the
+                    # session build reads: a scalar refuses at load.
+                    raise LLMKitConfigurationError(
+                        f"onnx provider: {mid!r} io.input.tensor is "
+                        f"{type(_tensor).__name__}, not a mapping")
             t = (io.get("input") or {}).get("transform")
-            if t is not None and t not in TRANSFORMS:
+            if t is not None and (not isinstance(t, str) or t not in TRANSFORMS):
+                # A non-string name (a JSON list) would raw-TypeError
+                # the membership test: the str face gates beside the
+                # unknown-name face.
                 raise LLMKitConfigurationError(
                     f"onnx provider: {mid!r} names unknown transform "
                     f"{t!r} (known: {sorted(TRANSFORMS)})"
                 )
             pp = (io.get("output") or {}).get("postprocess")
-            if pp is not None and pp not in POSTPROCESSES:
+            if pp is not None and (not isinstance(pp, str) or pp not in POSTPROCESSES):
+                # The same str face the transform side carries: a
+                # non-string postprocess name never hashes the registry.
                 raise LLMKitConfigurationError(
                     f"onnx provider: {mid!r} names unknown postprocess "
                     f"{pp!r} (known: {sorted(POSTPROCESSES)})"
@@ -316,38 +349,60 @@ class OnnxProvider(OnnxEmbeddingApi, OnnxTranscriptionApi, OnnxSynthesisApi, LLM
             if not isinstance(entry, dict):
                 continue
             if entry.get("task") == "transcription":
-                cfg = entry.get("task_config") or {}
+                cfg = entry.get("task_config")
+                if not isinstance(cfg, dict):
+                    # A non-dict task_config is a junk row's shape: the
+                    # listing skips it (serving still refuses loud).
+                    continue
                 tokenizer_dir = cfg.get("tokenizer") or mid
-                # The same _resolve_within confinement every other
-                # consumer of these names uses -- an unvalidated value
-                # (absolute path or '..' segments) could escape
-                # model_dir and probe/stat arbitrary files. A escaped
-                # path resolves outside model_dir, which _resolve_within
-                # refuses loud.
-                if (
-                    self._resolve_within(f"{tokenizer_dir}/tokenizer.json")
-                    .is_file()
-                ):
+                # The tokenizer probe is this arm's _resolve_within
+                # consumer: a confinement escape (a junk recipe row)
+                # warns and skips -- one bad row never aborts the
+                # whole catalog.
+                try:
+                    _tok_path = self._resolve_within(
+                        f"{tokenizer_dir}/tokenizer.json")
+                except (LLMKitRequestError, ValueError) as e:
+                    # ValueError rides _resolve_within's Path.resolve
+                    # face (an embedded NUL): the same row-abort hole,
+                    # the same skip answer.
+                    _log.warning(
+                        "onnx list_models: transcription entry %r "
+                        "skipped: %s", mid, e)
+                    continue
+                if _tok_path.is_file():
                     ids.add(mid)
             elif entry.get("task") == "synthesis":
-                cfg = entry.get("task_config") or {}
+                cfg = entry.get("task_config")
+                if not isinstance(cfg, dict):
+                    # A non-dict task_config is a junk row's shape: the
+                    # listing skips it (serving still refuses loud).
+                    continue
                 if cfg.get("engine") != "piper":
                     continue
                 weights_rel = cfg.get("weights")
                 config_rel = cfg.get("config")
-                # A non-serving synthesis entry (absent, empty, or
-                # non-string path) skips: the listing advertises files,
-                # the io contract decides serving -- junk rows never
-                # TypeError the listing.
+                # A serving entry carries string weights+config; a
+                # non-serving one (absent, empty, or non-string path)
+                # skips silently: the listing advertises files, the io
+                # contract decides serving.
                 if not (
                     isinstance(weights_rel, str) and weights_rel
                     and isinstance(config_rel, str) and config_rel
                 ):
                     continue
-                if (
-                    self._resolve_within(mid, weights_rel).is_file()
-                    and self._resolve_within(mid, config_rel).is_file()
-                ):
+                try:
+                    _w = self._resolve_within(mid, weights_rel)
+                    _c = self._resolve_within(mid, config_rel)
+                except (LLMKitRequestError, ValueError) as e:
+                    # ValueError rides _resolve_within's Path.resolve
+                    # face (an embedded NUL): the same row-abort hole,
+                    # the same skip answer.
+                    _log.warning(
+                        "onnx list_models: synthesis entry %r "
+                        "skipped: %s", mid, e)
+                    continue
+                if _w.is_file() and _c.is_file():
                     ids.add(mid)
         return sorted(ids)
 

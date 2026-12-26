@@ -143,7 +143,8 @@ Per (model, prompt) and per model (across prompts):
 
 - MEDIAN + P10/P90 for latency and throughput — one warm run
   lies (cache warmth, cold start, server load); the spread is
-  the truth. The mean is also shown but never alone.
+  the truth. The mean rides the --json face
+  (the human table renders median + p10/p90 only).
 - TTFT stats only when every contributing run was streaming.
 - Cost and cache are SUMS over runs (they are money and hits,
   not latencies).

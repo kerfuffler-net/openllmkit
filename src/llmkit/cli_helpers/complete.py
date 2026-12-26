@@ -68,8 +68,9 @@ def load_format_schema(
     OpenAI strict mode and provider error messages).
 
     Returns ``(schema, error)``: ``error`` carries the FINAL stderr
-    line when the file cannot be read; the caller prints it
-    verbatim.
+    line when the file cannot be read or the parsed value is not a
+    JSON object (an array, string, number or null); the caller
+    prints it verbatim.
     """
     from llmkit.cli_helpers.capped_read import DEFAULT_MAX_TEXT_BYTES, read_capped_file
 
@@ -86,13 +87,21 @@ def load_format_schema(
         assert err is not None
         return None, err
     try:
-        schema: dict[str, Any] = json.loads(data)
-        return (
-            ResponseSchema(name=Path(path).stem, schema=schema, strict=True),
-            None,
-        )
+        schema = json.loads(data)
     except (UnicodeDecodeError, json.JSONDecodeError) as e:
         return None, f"Error: cannot read format schema: {e}"
+    if not isinstance(schema, dict):
+        # The schema must be a JSON OBJECT: an array, string, number
+        # or null parses fine but would surface deep inside a
+        # provider as a shape error, far from the user's argument.
+        return None, (
+            f"Error: cannot read format schema: {path!r} must hold a "
+            f"JSON object, got {type(schema).__name__}"
+        )
+    return (
+        ResponseSchema(name=Path(path).stem, schema=schema, strict=True),
+        None,
+    )
 
 
 def load_complete_system(

@@ -2,7 +2,7 @@
 
 Interactive multi-turn REPL. Conversation history held in memory
 only; `/clear-history` wipes the conversation (keeps the system
-message), `/quit` exits.
+message), clears the queued image queue, `/quit` exits.
 
 ```
 llmkit chat [--model MODEL] [--system PROMPT] [--system-file PATH]

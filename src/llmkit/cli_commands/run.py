@@ -19,7 +19,7 @@ from llmkit import (
 )
 from llmkit.cli_helpers.audio import read_audio_file
 from llmkit.cli_helpers.cli_call import (
-    EXIT_OK, EXIT_USAGE_ERROR, cli_handle_error_debug,
+    EXIT_INTERNAL_ERROR, EXIT_OK, EXIT_USAGE_ERROR, cli_handle_error_debug,
 )
 from llmkit.cli_helpers.complete import (
     build_complete_messages,
@@ -167,6 +167,7 @@ def cmd_speak(opts: SpeakOptions) -> int:
             volume=opts.volume,
             sentence_pause_s=opts.sentence_pause_s,
             comma_pause_s=opts.comma_pause_s,
+            voice=opts.voice,
         )
     except Exception as e:
         return cli_handle_error_debug(e, opts.debug)
@@ -204,8 +205,13 @@ def cmd_speak(opts: SpeakOptions) -> int:
                    "sample_rate": r.sample_rate}, sys.stdout, indent=1)
         print()
     else:
-        print(f"{out}: {r.duration:.1f}s speech, "
-              f"{r.sample_rate} Hz")
+        # The synthesis contract carries floats; a malformed payload
+        # still formats honestly instead of dying mid-print.
+        _dur = (f"{r.duration:.1f}s" if isinstance(r.duration, (int, float))
+                else "?")
+        _rate = (f"{r.sample_rate} Hz"
+                 if isinstance(r.sample_rate, (int, float)) else "?")
+        print(f"{out}: {_dur} speech, {_rate}")
     return EXIT_OK
 
 
@@ -247,16 +253,32 @@ def cmd_estimate(opts: EstimateOptions) -> int:
             # face), not a crash.
             print(f"Error: cannot read {opts.file!r}: {e}", file=sys.stderr)
             return EXIT_USAGE_ERROR
-    elif opts.prompt:
+    elif opts.prompt is not None:
         text = opts.prompt
     else:
+        from llmkit.cli_helpers.capped_read import DEFAULT_MAX_TEXT_BYTES
+
         try:
-            text = sys.stdin.read()
+            text = sys.stdin.read(DEFAULT_MAX_TEXT_BYTES + 1)
+            # The byte-count verify runs on the read result: a
+            # multi-byte pipe can hold more characters than bytes,
+            # so the bound is honest only in bytes.
         except (OSError, UnicodeDecodeError) as e:
             # UnicodeDecodeError is a ValueError, not an OSError: piped
             # binary bytes are a caller mistake (same clean UsageError
             # face as --file), not a crash.
             print(f"Error: cannot read stdin: {e}", file=sys.stderr)
+            return EXIT_USAGE_ERROR
+        if len(text.encode("utf-8")) > DEFAULT_MAX_TEXT_BYTES:
+            # The pipe face rides the same byte cap as --file: the
+            # bounded read (cap + 1 characters) bounds the memory like
+            # the capped reader bounds a file, and a prompt over the
+            # cap is a caller mistake (UsageError), not a crash.
+            print(
+                f"Error: stdin input exceeds the "
+                f"{DEFAULT_MAX_TEXT_BYTES} byte cap",
+                file=sys.stderr,
+            )
             return EXIT_USAGE_ERROR
 
     if not text:
@@ -397,7 +419,7 @@ def cmd_complete(opts: CompleteOptions) -> int:
 def cmd_embed(opts: EmbedOptions) -> int:
     """Embed one or more TEXT arguments with an explicitly chosen model —
     fail-closed on a missing/empty resolution (the model prefix is the
-    routing authority; the mock stays reachable via ``--embed-model
+    routing authority; the mock stays reachable via ``--model
     mock/compass``), capability-check it embed-capable, then print either
     the vectors table (``--text``) or the full JSON."""
     if not opts.texts:
@@ -450,8 +472,21 @@ def cmd_embed(opts: EmbedOptions) -> int:
     if opts.text:
         print(render_vectors_table(opts.texts, vectors))
     else:
-        # Default: full JSON.
+        return _print_vectors_json(vectors)
+    return EXIT_OK
+
+
+def _print_vectors_json(vectors: Any) -> int:
+    """Print vectors as indented JSON (the embed faces' default).
+
+    A vector element that is not JSON-native is an internal error at
+    the print face, never a raw interpreter traceback.
+    """
+    try:
         print(json.dumps(vectors, indent=2))
+    except (TypeError, ValueError) as e:
+        print(f"Error: cannot serialize vectors: {e}", file=sys.stderr)
+        return EXIT_INTERNAL_ERROR
     return EXIT_OK
 
 
@@ -460,9 +495,10 @@ def cmd_embed_images(opts: EmbedImagesOptions) -> int:
 
     Reads each IMAGE path as bytes, calls client.embed_images
     (no retries -- deterministic local calls), prints vectors.
-    Model resolution mirrors embed: --embed-model flag /
-    LLMKIT_EMBED_MODEL env / explicit --provider, fail-closed
-    default otherwise.
+    Model resolution mirrors embed: the --model flag / the
+    LLMKIT_EMBED_MODEL env (one flag, one env -- there is no
+    separate --embed-model or --provider flag on the embed
+    commands), fail-closed otherwise.
     """
     model = cli_client.resolve_model(opts.config, capability="embed")
     # falsy, not just None: an explicitly-empty --embed-model or
@@ -517,5 +553,5 @@ def cmd_embed_images(opts: EmbedImagesOptions) -> int:
     if opts.text:
         print(render_vectors_table(opts.images, vectors))
     else:
-        print(json.dumps(vectors, indent=2))
+        return _print_vectors_json(vectors)
     return EXIT_OK

@@ -38,6 +38,10 @@ LLMClient(
     model_data_dir: str | None = _UNSET,      # when set, every model_data_files path
                                              # must resolve (symlinks and ".."
                                              # followed) inside this directory
+    confine_model_data: bool | None = _UNSET,  # consumer-data containment
+                                             # default: an absolute path
+                                             # refuses without model_data_dir;
+                                             # False opts out (reads as given)
 )
 ```
 ClientConfig's dataclass defaults match the values above
@@ -65,6 +69,14 @@ bundled family row but never over a bundled exact row (the full
 order is spec 050's resolve()). `resolve_model_info()` on the
 client composes the ladder with this data; resolution is
 cached per (provider, id) on the instance.
+
+Containment is on by default: an absolute consumer path without
+`model_data_dir` refuses typed at construction (a config-supplied
+absolute path would read an arbitrary file); `confine_model_data=False`
+is the explicit opt-out of that refusal. The knob governs the no-root
+face only -- a declared `model_data_dir` confines every path regardless
+of it. Relative paths stay the consumer's CWD-relative configuration:
+not confined, and a `..` component reads outside the CWD.
 
 `ClientConfig.validate()` enforces the config's own rule set at
 construction (the client calls it before use): negative

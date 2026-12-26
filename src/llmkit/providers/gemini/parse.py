@@ -3,29 +3,28 @@
 
 from __future__ import annotations
 
+import base64
+import binascii
 from dataclasses import dataclass
 from typing import Any
 
-from llmkit.finish_reason import normalize_finish_reason
+from llmkit.finish_reason import normalize_finish_reason, reasons_mapping
 from llmkit.errors import LLMKitError, LLMKitProviderError
-from llmkit.finish_reason import _TABLES
-from llmkit.types import ChatResponse, StreamChunk, ToolCall
+from llmkit.types import ChatResponse, MediaBlock, StreamChunk, ToolCall, empty_usage
 from llmkit.providers.gemini.convert import _part_provider_data
 
 
-#: Gemini finish reasons meaning the response was blocked (not a
-#: normal stop) -- both parse paths raise LLMKitProviderError on them.
-#: DERIVED from the finish-reason table (one home): every
-#: gemini value that normalizes to content_filter
-#: is a block. A hand-written list drifts from the table
-#: (a wire value would silently parse as
-#: empty-but-successful responses).
-_BLOCKED_FINISH_REASONS = tuple(
-    sorted(k for k, v in _TABLES["gemini"].items() if v == "content_filter")
-)
+def _blocked_finish_reasons() -> tuple[str, ...]:
+    """The blocked finish-reason set, derived PER USE from the shared
+    table (finish_reason.reasons_mapping): every gemini value that
+    normalizes to content_filter. Per-use derivation keeps
+    register_native -- the documented recovery door for a shipped-new
+    reason -- live on both parse paths; an import-time snapshot would
+    freeze the table's pre-registration face and let a newly
+    registered block parse as empty-but-successful."""
+    return reasons_mapping("gemini", "content_filter")
 
 
-#: usageMetadata wire keys (both parse paths read the same fields).
 _UM_PROMPT_TOKENS = "promptTokenCount"
 
 
@@ -194,20 +193,20 @@ def _usage_from_metadata(
     prompt = um.get(_UM_PROMPT_TOKENS)
     cached = um.get(_UM_CACHED_TOKENS)
     thoughts = um.get(_UM_THOUGHT_TOKENS)
-    return {
-        "input_tokens": _typed_token_count(
-            provider_key, prompt, _UM_PROMPT_TOKENS),
-        "output_tokens": _gemini_output_total(um, provider_key),
-        # Gemini reports explicit context-cache hits in usage
-        # metadata (cachedContentTokenCount -- the same
-        # close-the-loop on caching strategy as the other
-        # providers). Honest None when the API omits it.
-        "cached_input_tokens": _typed_token_count(
-            provider_key, cached, _UM_CACHED_TOKENS),
-        "cache_creation_input_tokens": None,
-        "reasoning_tokens": _typed_token_count(
-            provider_key, thoughts, _UM_THOUGHT_TOKENS),
-    }
+    usage = empty_usage()
+    usage["input_tokens"] = _typed_token_count(
+        provider_key, prompt, _UM_PROMPT_TOKENS)
+    usage["output_tokens"] = _gemini_output_total(um, provider_key)
+    # Gemini reports explicit context-cache hits in usage metadata
+    # (cachedContentTokenCount -- the same close-the-loop on caching
+    # strategy as the other providers). Honest None when the API
+    # omits it.
+    usage["cached_input_tokens"] = _typed_token_count(
+        provider_key, cached, _UM_CACHED_TOKENS)
+    usage["cache_creation_input_tokens"] = None
+    usage["reasoning_tokens"] = _typed_token_count(
+        provider_key, thoughts, _UM_THOUGHT_TOKENS)
+    return usage
 
 
 def _wire_text(part: dict[str, Any], key: str, provider_key: str) -> str:
@@ -224,12 +223,67 @@ def _wire_text(part: dict[str, Any], key: str, provider_key: str) -> str:
     return val
 
 
+def _media_from_parts(
+    parts: list[Any], provider_key: str,
+) -> "list[MediaBlock]":
+    """Lift generated-media parts (Gemini ``inlineData``) out of a
+    response's part list.
+
+    The text/tool walk rides the elif chain's media-typed
+    indifference; this pass composes beside it and carries the wire
+    law for the media faces: a mimeType that is not a non-empty
+    string, a data field that is not a base64 string, or an
+    undecodable payload refuses typed (malformed payload), never a
+    bare binascii/TypeError from the decode.
+    """
+    media: list[MediaBlock] = []
+    for i, part in enumerate(parts):
+        if not isinstance(part, dict):
+            continue  # the caller's walk refuses non-dict parts first
+        inline = part.get("inlineData")
+        if not isinstance(inline, dict):
+            continue
+        mt = inline.get("mimeType")
+        b64 = inline.get("data")
+        if not isinstance(mt, str) or not mt:
+            raise LLMKitProviderError(
+                provider_key, None,
+                f"inlineData part {i} mimeType is {mt!r}, not a "
+                "non-empty string (malformed payload)",
+            )
+        if not isinstance(b64, str):
+            raise LLMKitProviderError(
+                provider_key, None,
+                f"inlineData part {i} data is {type(b64).__name__}, "
+                "not a base64 string (malformed payload)",
+            )
+        try:
+            payload = base64.b64decode(b64, validate=True)
+        except (binascii.Error, ValueError) as e:
+            raise LLMKitProviderError(
+                provider_key, None,
+                f"inlineData part {i} is not valid base64: {e}",
+            ) from e
+        media.append(MediaBlock(media_type=mt, data=payload))
+    return media
+
+
 def _parse_response(
     provider_key: str,
     model: str,
     data: dict[str, Any],
 ) -> ChatResponse:
     """Parse Gemini GenerateContentResponse into ChatResponse."""
+    # Defense-in-depth below the transport's object gate (parse_json
+    # already refuses a non-object body typed): a mocked/double
+    # transport or a hand-built body that is an array or scalar
+    # refuses here before the dict readers, never a bare AttributeError.
+    if not isinstance(data, dict):
+        raise LLMKitProviderError(
+            provider_key, None,
+            f"200 response body is a {type(data).__name__}, "
+            "not an object (malformed envelope)",
+        )
     # Check for prompt-level safety block.
     block_reason = _prompt_block_reason(data, provider_key)
     if block_reason:
@@ -278,12 +332,41 @@ def _parse_response(
                 "not an object (malformed envelope)",
             )
         # Check for safety/recitation/blocklist/prohibited finish reasons.
+        # A verdict beside prose carries the model's own words in the
+        # refusal (a safety verdict is an answer, not an anomaly):
+        # best-effort (the parts container is guarded, thought parts
+        # are skipped, whitespace is normalized, accumulation stops at
+        # the cap) -- the bare verdict face stays byte-stable when no
+        # prose rides.
         raw_finish = candidate.get("finishReason")
-        if raw_finish in _BLOCKED_FINISH_REASONS:
+        if raw_finish in _blocked_finish_reasons():
+            content_blk = candidate.get("content")
+            pieces: list[str] = []
+            total = 0
+            if isinstance(content_blk, dict):
+                blocked_parts = content_blk.get("parts")
+                if isinstance(blocked_parts, list):
+                    for part in blocked_parts:
+                        if (isinstance(part, dict)
+                                and not part.get("thought")
+                                and isinstance(part.get("text"), str)
+                                and part["text"]):
+                            piece = " ".join(part["text"].split())
+                            pieces.append(piece)
+                            total += len(piece)
+                            if total >= 300:
+                                break
+            words = " ".join(pieces).strip()
+            if len(words) > 300:
+                words = words[:300] + "..."
             raise LLMKitProviderError(
                 provider_key,
                 None,
-                f"response blocked: finishReason={raw_finish}",
+                (
+                    f"response blocked: finishReason={raw_finish}: {words}"
+                    if words
+                    else f"response blocked: finishReason={raw_finish}"
+                ),
             )
         content = candidate.get("content") or {}
         if not isinstance(content, dict):
@@ -297,6 +380,16 @@ def _parse_response(
                 "not an object (malformed payload)",
             )
         parts = content.get("parts") or []
+        if not isinstance(parts, list):
+            # A truthy non-list parts container (an int, a dict) would
+            # crash the walk as a bare TypeError: malformed payload,
+            # refuse typed (the container face beside the element
+            # gate).
+            raise LLMKitProviderError(
+                provider_key, None,
+                f"response content parts is a {type(parts).__name__}, "
+                "not a list (malformed payload)",
+            )
         for part in parts:
             if not isinstance(part, dict):
                 # A non-dict part (a string or null in the parts list)
@@ -313,6 +406,9 @@ def _parse_response(
                 text_parts.append(_wire_text(part, "text", provider_key))
             elif "functionCall" in part:
                 tool_calls.append(_part_to_tool_call(part, provider_key))
+        # Generated media rides beside the text walk (media-typed
+        # parts never enter the text/tool arms; this pass lifts them).
+        media = _media_from_parts(parts, provider_key)
         finish_reason = normalize_finish_reason(
             "gemini", candidate.get("finishReason"), bool(tool_calls))
 
@@ -327,6 +423,7 @@ def _parse_response(
         finish_reason=finish_reason,
         tool_calls=tool_calls,
         reasoning="".join(thought_parts) or None,
+        media=media,
     )
 
 
@@ -336,6 +433,15 @@ def _parse_embed_response(
     data: dict[str, Any],
 ) -> list[list[float]]:
     """Parse Gemini batchEmbedContents response."""
+    # Malformed-envelope gate, defense-in-depth below the transport's
+    # own object gate: a body that is not an object (array/scalar)
+    # refuses typed before the dict readers, never a bare AttributeError.
+    if not isinstance(data, dict):
+        raise LLMKitProviderError(
+            provider_key, None,
+            f"embed response body is a {type(data).__name__}, "
+            "not an object (malformed envelope)",
+        )
     embeddings = data.get("embeddings")
     if embeddings is None:
         # An [] default here would hand back an empty result for a
@@ -487,10 +593,10 @@ def _handle_gemini_sse_event(
 
     finish_reason = candidate.get("finishReason")
     # The streaming path must raise on the same block finish reasons
-    # the non-streaming _parse_response rejects (the derived
-    # _BLOCKED_FINISH_REASONS above); yielding a terminal chunk for
-    # one would read as a clean exit for a blocked response.
-    if finish_reason in _BLOCKED_FINISH_REASONS:
+    # the non-streaming _parse_response rejects (the per-parse
+    # derivation); yielding a terminal chunk for one would read as a
+    # clean exit for a blocked response.
+    if finish_reason in _blocked_finish_reasons():
         raise LLMKitProviderError(
             provider_key,
             None,

@@ -34,7 +34,14 @@ def provider_has_live_async_client(provider: Any) -> bool:
     held = getattr(provider, "held_async_resources", None)
     if not callable(held):
         return False
-    resources = held()
+    try:
+        resources = held()
+    except Exception:
+        # A provider's broken declaration cannot steer lifecycle
+        # decisions: it reads as "no declared async resources" (the
+        # predicate's conservative not-callable face), so teardown
+        # and the release warnings proceed on the close result alone.
+        return False
     if not isinstance(resources, (list, tuple)):
         return False
     for res in resources:
@@ -60,8 +67,6 @@ class LifecycleMixin:
     _log: "logging.Logger"
     _enforce_transport_audit: bool
     _resolved_model_info: "dict[tuple[str, str], ModelInfo | None]"
-    _last_known_row: "dict[tuple[str, str], ModelInfo | None]"
-    _standin_serves: dict[tuple[str, str], int]
 
     def _release_provider(
         self, prov: "LLMProvider", key: str, tag: str, *,
@@ -117,19 +122,89 @@ class LifecycleMixin:
                 prov.provider_key,
             )
 
+    def _displace(
+        self, old: "LLMProvider | None", shared: bool,
+    ) -> tuple[bool, list["LLMProvider"], list["LLMProvider"]]:
+        """The displacement decision both doorways share, called
+        UNDER the client lock: when ``old`` holds a live async client
+        and no other cache key serves it, the instance parks for
+        aclose() to drain instead of taking the caller's sync close
+        (a sync close would leak the live async client; aclose closes
+        a displaced instance outright, so displacement must not take
+        an instance another cache key still serves). Parking evicts
+        the oldest displaced entries to keep the registry within its
+        bound. Returns ``(displaced, evicted, stale)``: evicted
+        entries release through :meth:`_evict_displaced` OUTSIDE the
+        lock; stale entries (a victim the cache still serves) are
+        de-registered under this lock and logged outside it. ``displaced``
+        False means the caller keeps ``old`` for its own close path.
+        """
+        displaced = (
+            old is not None
+            and self._is_async
+            and provider_has_live_async_client(old)
+            and not shared
+        )
+        evicted: list["LLMProvider"] = []
+        stale: list["LLMProvider"] = []
+        # ``old is not None`` is implied by ``displaced`` (its first
+        # conjunct); naming it here gives the type-checker the
+        # narrowing for the append below.
+        if old is not None and displaced:
+            # The append lives INSIDE the caller's same lock block:
+            # one critical section for the cache write and the
+            # displaced append. A concurrent aclose() either sees the
+            # displaced entry (drains it) or the client is already
+            # _closing (both doorways refuse while closing above) --
+            # no gap between two sections for the displaced
+            # provider's live httpx.AsyncClient to leak through. The
+            # shared-instance gate keeps the drain from closing an
+            # instance another key still serves; the shared guard in
+            # the doorway owns its sync-close path.
+            while len(self._displaced_async) >= _DISPLACED_ASYNC_MAX:
+                # Collect only; the release runs OUTSIDE the lock (a
+                # provider's close() may re-enter the client --
+                # closing under the lock deadlocks). A victim the
+                # cache still serves is a stale park entry:
+                # de-register it, never close it behind the cache's
+                # back.
+                victim = self._displaced_async.pop(0)
+                if any(p is victim for p in self._providers.values()):
+                    stale.append(victim)
+                    continue
+                evicted.append(victim)
+            self._displaced_async.append(old)
+        return displaced, evicted, stale
+
+    def _drain_displacement(
+        self,
+        evicted: list["LLMProvider"],
+        stale: list["LLMProvider"],
+    ) -> None:
+        """The OUTSIDE-the-lock half of :meth:`_displace`: evicted
+        entries release through the ONE release policy (a provider's
+        close() may re-enter the client -- closing under the lock
+        deadlocks); stale entries were already de-registered under
+        the lock -- the cache owns them -- and are logged here."""
+        for _ev in evicted:
+            self._evict_displaced(_ev)
+        for _st in stale:
+            self._log.info(
+                "stale displaced entry %s is served by the provider "
+                "cache; dropping the park registration (the cache "
+                "owns it)",
+                _st.provider_key,
+            )
+
     def _clear_resolved_state(self, provider_key: str) -> None:
         """Drop the resolved-metadata face for ONE provider: the
-        resolved-row cache AND the outage memos, keyed over the union
-        of every store. A rebuilt or swapped-in provider must never
-        inherit the old instance's rows or counters."""
+        resolved-row cache keyed over the store. A rebuilt or
+        swapped-in provider must never inherit the old instance's
+        rows."""
         dead: set[tuple[str, str]] = {
             k for k in self._resolved_model_info if k[0] == provider_key}
-        dead |= {k for k in self._last_known_row if k[0] == provider_key}
-        dead |= {k for k in self._standin_serves if k[0] == provider_key}
         for k in dead:
             self._resolved_model_info.pop(k, None)
-            self._last_known_row.pop(k, None)
-            self._standin_serves.pop(k, None)
 
     def invalidate_provider(self, key: str) -> None:
         """Pop a cached provider and close the discarded instance.
@@ -151,51 +226,17 @@ class LifecycleMixin:
                 )
             old = self._providers.pop(key, None)
             # A rebuilt provider must not serve stale resolved
-            # metadata: drop the resolved-row cache AND the outage
-            # memos for this provider (re-resolve is lazy on the
-            # next call).
+            # metadata: drop the resolved-row cache for this
+            # provider (re-resolve is lazy on the next call).
             self._clear_resolved_state(key)
             if old is None:
                 shared = False
             else:
                 shared = any(p is old for p in self._providers.values())
-            evicted: list["LLMProvider"] = []
-            stale: list["LLMProvider"] = []
-            if (
-                old is not None
-                and self._is_async
-                and provider_has_live_async_client(old)
-                and not shared
-            ):
-                # A sync close would leak the live async client;
-                # aclose() drains it -- but aclose closes a displaced
-                # instance outright, so displacement must not take an
-                # instance another cache key still serves. The shared
-                # instance stays with its surviving key: skipped here,
-                # closed later when its own key is invalidated.
-                while len(self._displaced_async) >= _DISPLACED_ASYNC_MAX:
-                    # Collect only; the release runs OUTSIDE the lock
-                    # (a provider's close() may re-enter the client --
-                    # closing under the lock deadlocks). A victim the
-                    # cache still serves is a stale park entry from a
-                    # pre-adopting re-adoption: de-register it, never
-                    # close it behind the cache's back.
-                    victim = self._displaced_async.pop(0)
-                    if any(p is victim for p in self._providers.values()):
-                        stale.append(victim)
-                        continue
-                    evicted.append(victim)
-                self._displaced_async.append(old)
+            displaced, evicted, stale = self._displace(old, shared)
+            if displaced:
                 old = None
-        for _ev in evicted:
-            self._evict_displaced(_ev)
-        for _st in stale:
-            self._log.info(
-                "stale displaced entry %s is served by the provider "
-                "cache; dropping the park registration (the cache "
-                "owns it)",
-                _st.provider_key,
-            )
+        self._drain_displacement(evicted, stale)
         if old is None:
             return
         # The shared decision rides the SAME single critical section as
@@ -226,11 +267,12 @@ class LifecycleMixin:
         the transport refusal before the closing check.
 
         If the swapped-in instance holds live async resources
-        (detected via :func:`provider_has_live_async_client`, the
-        single live-state predicate) and this is a sync client,
+        (detected via :func:`provider_has_live_async_client`) and
+        this is a sync client,
         log a WARNING: the sync ``close()`` cannot ``await
         prov.aclose()`` -- use :class:`AsyncLLMClient`. The gate is
-        ``isinstance`` so subclasses behave per LSP. No warning on the
+        the single live-state predicate (subclass declarations
+        behave per LSP). No warning on the
         mere presence of an inherited coroutine ``aclose`` (a
         documented no-op for sync-only usage) -- that would be noise.
         """
@@ -262,47 +304,10 @@ class LifecycleMixin:
                 # shared True -- one instance, one lifecycle, no
                 # displacement and no close either way.
                 shared = any(p is old for p in self._providers.values())
-            evicted: list["LLMProvider"] = []
-            stale: list["LLMProvider"] = []
-            if (
-                old is not None
-                and self._is_async
-                and provider_has_live_async_client(old)
-                and not shared
-            ):
-                # The append lives INSIDE this same lock block: one
-                # critical section for the cache write and the
-                # displaced append. A concurrent aclose() either sees
-                # the displaced entry (drains it) or the client is
-                # already _closing (swap refused above) -- no gap
-                # between two sections for the displaced provider's
-                # live httpx.AsyncClient to leak through. The shared-
-                # instance gate keeps the drain from closing an
-                # instance another key still serves; the shared guard
-                # below owns its sync-close path.
-                while len(self._displaced_async) >= _DISPLACED_ASYNC_MAX:
-                    # Collect only; the release runs OUTSIDE the lock
-                    # (a provider's close() may re-enter the client --
-                    # closing under the lock deadlocks). A victim the
-                    # cache still serves is a stale park entry from a
-                    # pre-adopting re-adoption: de-register it, never
-                    # close it behind the cache's back.
-                    victim = self._displaced_async.pop(0)
-                    if any(p is victim for p in self._providers.values()):
-                        stale.append(victim)
-                        continue
-                    evicted.append(victim)
-                self._displaced_async.append(old)
+            displaced, evicted, stale = self._displace(old, shared)
+            if displaced:
                 old = None
-        for _ev in evicted:
-            self._evict_displaced(_ev)
-        for _st in stale:
-            self._log.info(
-                "stale displaced entry %s is served by the provider "
-                "cache; dropping the park registration (the cache "
-                "owns it)",
-                _st.provider_key,
-            )
+        self._drain_displacement(evicted, stale)
         if old is not None and old is not instance:
             # A re-swap of the SAME instance must not close it:
             # identity, not equality -- one instance, one lifecycle.
@@ -336,12 +341,10 @@ class LifecycleMixin:
         pattern as :meth:`aclose`), so a provider whose close()
         re-entered the client cannot deadlock it. Only the sync
         ``prov.close()`` is called here -- awaiting ``aclose()`` from a
-        sync method is a fundamental Python constraint. Errors are
-        logged at WARNING. A close-time WARNING fires when
-        any provider still holds a live async client (use
-        AsyncLLMClient/aclose for async providers). Displaced
-        providers (live async clients parked by eviction during
-        displacement) drain in the same pass.
+        sync method is a fundamental Python constraint. Every
+        release rides the ONE release policy (the WARNING on a close
+        failure, the live-async warning) and the identity-dedupe
+        below, so the close path cannot drift from the doorways.
         """
         with self._lock:
             self._closing = True
@@ -349,19 +352,21 @@ class LifecycleMixin:
             providers += self._displaced_async
             self._displaced_async.clear()
             self._providers.clear()
+        # One close per live instance, no matter under how many keys
+        # it was registered: a re-registered instance is released
+        # exactly once (identity, not equality -- the one-lifecycle
+        # rule the doorways guard), and a broken key cannot abort
+        # the sweep (the release policy owns its exception).
+        _released: set[int] = set()
         for prov in providers:
+            if id(prov) in _released:
+                continue
             try:
-                prov.close()
+                key = prov.provider_key
             except Exception:
-                self._log.warning(
-                    "error closing provider %s",
-                    prov.provider_key,
-                    exc_info=True,
-                )
-        if any(provider_has_live_async_client(p) for p in providers):
-            self._log.warning(
-                "sync close() released providers with live async "
-                "resources (httpx.AsyncClient); the async side was NOT "
-                "cleaned up -- use AsyncLLMClient / await aclose() for "
-                "async providers."
-            )
+                # One more face the policy owns: a provider whose
+                # provider_key is unusable cannot abort the sweep --
+                # the unlabelable instance releases under a constant.
+                key = "<provider with an unusable provider_key>"
+            self._release_provider(prov, key, "close", skip_shared=False)
+            _released.add(id(prov))

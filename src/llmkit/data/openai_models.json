@@ -3,8 +3,8 @@
   "provider": "openai",
   "_meta": {
     "source": "https://developers.openai.com/api/docs/pricing + /docs/models + /docs/deprecations + per-model cards (page text last captured 2026-10-04; original 2026-09-19 sweep; verified_at is the bundle sweep date, not a page fetch date)",
-    "refresh": "manual (2026-09-19 web research sweep; 2026-10-04 overnight sweep, research/2026-10-03-model-data-verification.md section 8; 2026-11-06 live sweep; 2026-12-10 retirement cleanup) ; 2026-12-18 pre-1.1.0 bundle pass: gpt-6.2-astra, gpt-6.2-sol and gpt-6.1-terra gain context_window 1,050,000 + max_output_tokens 128,000 straight from the model cards (max input 922,000 reconciles window - max output; cards + pricing-raw.html receipts research/fetched-2026-12-18/ and build-1.1.0/); gpt-6.3-astra ADDED (pricing 8.00/40.00/0.40 from the live pricing page Standard tier + the card row: 1,050,000 window, 128,000 max out, 922,000 max input; capability/profile faces mirror gpt-6.2-astra)",
-    "verified_at": "2026-12-18",
+    "refresh": "manual (2026-09-19 web research sweep; 2026-10-04 overnight sweep, research/2026-10-03-model-data-verification.md section 8; 2026-11-06 live sweep; 2026-12-10 retirement cleanup) ; 2026-12-18 pre-1.1.0 bundle pass: gpt-6.2-astra, gpt-6.2-sol and gpt-6.1-terra gain context_window 1,050,000 + max_output_tokens 128,000 straight from the model cards (max input 922,000 reconciles window - max output; cards + pricing-raw.html receipts research/fetched-2026-12-18/ and build-1.1.0/); gpt-6.3-astra ADDED (pricing 8.00/40.00/0.40 from the live pricing page Standard tier + the card row: 1,050,000 window, 128,000 max out, 922,000 max input; capability/profile faces mirror gpt-6.2-astra) ; 2026-12-25 bundle pass: the 7 Healthcare model configurations ADDED (promotional page rates, short/long split at 272,000 input tokens per the page's own law, cached + write faces per row; gpt-5.6-sol's 272K tier updated to the page's current long-context rates 10.00/45.00/1.00, gpt-5.6-luna's tier gains its cached face 0.04; gpt-5/gpt-5-mini/gpt-5-nano/gpt-5-pro/o3/o3-pro marked deprecated at the wire -- chat-completions answers HTTP 404 'deprecated' on all six; receipts research/fetched-2026-12-25/)",
+    "verified_at": "2026-12-25",
     "pricing_promise": "Documented standard-tier rates in USD per 1M tokens, captured from the provider's public pricing page as of verified_at -- a snapshot, not live rates. No provider exposes pricing via API, so values can be stale. OpenAI standard tier here is the short-context (<=272K context length) column; long-context (>272K) rates are higher where documented (see entry _notes). lookup()/compute_cost() return None for models without an entry. Consumers must treat these as reference rates, not billing truth."
   },
   "defaults": {
@@ -39,7 +39,7 @@
     {
       "prefix": "whisper",
       "capabilities": {
-        "audio": true,
+        "audio_transcribe": true,
         "completion": false
       },
       "complete": true
@@ -47,7 +47,7 @@
     {
       "prefix": "tts",
       "capabilities": {
-        "audio": true,
+        "audio_speak": true,
         "completion": false
       },
       "complete": true
@@ -71,7 +71,8 @@
     {
       "prefix": "gpt-realtime",
       "capabilities": {
-        "audio": true,
+        "audio_transcribe": true,
+        "audio_speak": true,
         "completion": true
       },
       "complete": true
@@ -79,7 +80,8 @@
     {
       "prefix": "gpt-audio",
       "capabilities": {
-        "audio": true,
+        "audio_transcribe": true,
+        "audio_speak": true,
         "completion": true,
         "tool_use": true
       },
@@ -550,6 +552,207 @@
     }
   },
   "models": {
+    "gpt-6.3-astra-healthcare": {
+      "capabilities": {
+        "completion": true,
+        "tool_use": true,
+        "thinking": true
+      },
+      "pricing": {
+        "input_per_million": 8.0,
+        "output_per_million": 40.0,
+        "cached_input_per_million": 0.4,
+        "cache_write_per_million": 10.0,
+        "tiers": [
+          {
+            "over_prompt_tokens": 272000,
+            "input_per_million": 16.0,
+            "output_per_million": 60.0,
+            "cached_input_per_million": 0.8,
+            "cache_write_per_million": 20.0
+          }
+        ]
+      },
+      "display_name": "GPT-6.3 Astra for Healthcare",
+      "deprecated": false,
+      "verified_at": "2026-12-25",
+      "_note": "Added 2026-12-25 (the Healthcare model configurations table, live pricing page; receipts research/fetched-2026-12-25/). Promotional rates at least through December 31, 2026; the long-context tier at 272,000 input tokens carries its own cache-write rate. Capability + reasoning faces mirror the gpt-6/6.2-astra family row.",
+      "reasoning_model": true,
+      "reasoning_profile": "gpt-5.5"
+    },
+    "gpt-6.2-astra-healthcare": {
+      "capabilities": {
+        "completion": true,
+        "tool_use": true,
+        "thinking": true
+      },
+      "pricing": {
+        "input_per_million": 8.0,
+        "output_per_million": 40.0,
+        "cached_input_per_million": 0.4,
+        "cache_write_per_million": 10.0,
+        "tiers": [
+          {
+            "over_prompt_tokens": 272000,
+            "input_per_million": 16.0,
+            "output_per_million": 60.0,
+            "cached_input_per_million": 0.8,
+            "cache_write_per_million": 20.0
+          }
+        ]
+      },
+      "display_name": "GPT-6.2 Astra for Healthcare",
+      "deprecated": false,
+      "verified_at": "2026-12-25",
+      "_note": "Added 2026-12-25 (Healthcare model configurations table, live pricing page; receipts research/fetched-2026-12-25/). Same promotional rates as gpt-6.3-astra-healthcare ($8/$40 short, $16/$60 >272K long); promo through at least December 31, 2026.",
+      "reasoning_model": true,
+      "reasoning_profile": "gpt-5.5"
+    },
+    "gpt-6.2-sol-healthcare": {
+      "capabilities": {
+        "completion": true,
+        "tool_use": true,
+        "thinking": true
+      },
+      "pricing": {
+        "input_per_million": 2.0,
+        "output_per_million": 10.0,
+        "cached_input_per_million": 0.1,
+        "cache_write_per_million": 2.5,
+        "tiers": [
+          {
+            "over_prompt_tokens": 272000,
+            "input_per_million": 4.0,
+            "output_per_million": 15.0,
+            "cached_input_per_million": 0.2,
+            "cache_write_per_million": 5.0
+          }
+        ]
+      },
+      "display_name": "GPT-6.2 Sol for Healthcare",
+      "deprecated": false,
+      "verified_at": "2026-12-25",
+      "_note": "Added 2026-12-25 (Healthcare model configurations table, live pricing page; receipts research/fetched-2026-12-25/). $2/$10 short, $4/$15 long (tier over 272,000 input tokens); writes $2.50/$5.00. Promo through at least December 31, 2026.",
+      "reasoning_model": true,
+      "reasoning_profile": "gpt-5.5"
+    },
+    "gpt-6.1-terra-healthcare": {
+      "capabilities": {
+        "completion": true,
+        "tool_use": true,
+        "thinking": true
+      },
+      "pricing": {
+        "input_per_million": 1.0,
+        "output_per_million": 5.0,
+        "cached_input_per_million": 0.05,
+        "cache_write_per_million": 1.25,
+        "tiers": [
+          {
+            "over_prompt_tokens": 272000,
+            "input_per_million": 2.0,
+            "output_per_million": 7.5,
+            "cached_input_per_million": 0.1,
+            "cache_write_per_million": 2.5
+          }
+        ]
+      },
+      "display_name": "GPT-6.1 Terra for Healthcare",
+      "deprecated": false,
+      "verified_at": "2026-12-25",
+      "_note": "Added 2026-12-25 (Healthcare model configurations table, live pricing page; receipts research/fetched-2026-12-25/). $1/$5 short, $2/$7.50 long (tier over 272,000 input tokens); writes $1.25/$2.50. Promo through at least December 31, 2026.",
+      "reasoning_model": true,
+      "reasoning_profile": "gpt-5.5"
+    },
+    "gpt-6-astra-healthcare": {
+      "capabilities": {
+        "completion": true,
+        "tool_use": true,
+        "vision": true,
+        "thinking": true,
+        "structured_output": true
+      },
+      "pricing": {
+        "input_per_million": 10.0,
+        "output_per_million": 50.0,
+        "cached_input_per_million": 1.0,
+        "tiers": [
+          {
+            "over_prompt_tokens": 272000,
+            "input_per_million": 20.0,
+            "output_per_million": 75.0,
+            "cached_input_per_million": 2.0
+          }
+        ]
+      },
+      "display_name": "GPT-6 Astra for Healthcare",
+      "tier": "flagship",
+      "deprecated": false,
+      "verified_at": "2026-12-25",
+      "_note": "Added 2026-12-25 (Healthcare model configurations table, live pricing page; receipts research/fetched-2026-12-25/). $10/$50 short, $20/$75 long (tier over 272,000 input tokens); the table lists no cache-write prices for this id. Promo through at least December 31, 2026.",
+      "reasoning_model": true,
+      "reasoning_profile": "gpt-5.5"
+    },
+    "gpt-6.1-sol-healthcare": {
+      "capabilities": {
+        "completion": true,
+        "tool_use": true,
+        "vision": true,
+        "thinking": true,
+        "structured_output": true
+      },
+      "pricing": {
+        "input_per_million": 2.0,
+        "output_per_million": 10.0,
+        "cached_input_per_million": 0.1,
+        "tiers": [
+          {
+            "over_prompt_tokens": 272000,
+            "input_per_million": 4.0,
+            "output_per_million": 15.0,
+            "cached_input_per_million": 0.2
+          }
+        ]
+      },
+      "display_name": "GPT-6.1 Sol for Healthcare",
+      "tier": "mid",
+      "deprecated": false,
+      "verified_at": "2026-12-25",
+      "_note": "Added 2026-12-25 (Healthcare model configurations table, live pricing page; receipts research/fetched-2026-12-25/). $2/$10 short, $4/$15 long (tier over 272,000 input tokens); no cache-write prices listed for this id. Promo through at least December 31, 2026.",
+      "reasoning_model": true,
+      "reasoning_profile": "gpt-5.5"
+    },
+    "gpt-6-luna-healthcare": {
+      "capabilities": {
+        "completion": true,
+        "tool_use": true,
+        "vision": true,
+        "thinking": true,
+        "structured_output": true
+      },
+      "pricing": {
+        "input_per_million": 0.1,
+        "output_per_million": 0.5,
+        "cached_input_per_million": 0.01,
+        "cache_write_per_million": 0.125,
+        "tiers": [
+          {
+            "over_prompt_tokens": 272000,
+            "input_per_million": 0.2,
+            "output_per_million": 0.75,
+            "cached_input_per_million": 0.02,
+            "cache_write_per_million": 0.25
+          }
+        ]
+      },
+      "display_name": "GPT-6 Luna for Healthcare",
+      "tier": "mini",
+      "deprecated": false,
+      "verified_at": "2026-12-25",
+      "_note": "Added 2026-12-25 (Healthcare model configurations table, live pricing page; receipts research/fetched-2026-12-25/). $0.10/$0.50 short, $0.20/$0.75 long (tier over 272,000 input tokens); writes $0.125/$0.25. Promo through at least December 31, 2026.",
+      "reasoning_model": true,
+      "reasoning_profile": "gpt-5.5"
+    },
     "gpt-6.2-astra": {
       "capabilities": {
         "completion": true,
@@ -646,17 +849,18 @@
         "tiers": [
           {
             "over_prompt_tokens": 272000,
-            "input_per_million": 8.0,
-            "output_per_million": 30.0,
-            "cached_input_per_million": 0.8
+            "input_per_million": 10.0,
+            "output_per_million": 45.0,
+            "cached_input_per_million": 1.0,
+            "cache_write_per_million": 12.5
           }
         ]
       },
       "display_name": "GPT-5.6 Sol",
       "tier": "flagship",
       "deprecated": false,
-      "verified_at": "2026-12-10",
-      "_note": "Standard short-context tier $5.00/$30.00, $0.50 cached (page + feed agree; receipts research/fetched-2026-12-10/). Long-context (>272K) face last verified 2026-09-19: $8.00 in / $0.80 cached / $30.00 out; cache writes $5.00.",
+      "verified_at": "2026-12-25",
+      "_note": "Standard short-context tier $5.00/$30.00, $0.50 cached. Long-context (>272K) face per the live page 2026-12-25: $10.00 in / $1.00 cached / $45.00 out, cache writes $12.50 (was $8.00/$0.80/$30.00 with $5.00 writes at the 2026-09-19 read).",
       "max_output_tokens": 128000,
       "reasoning_model": true,
       "reasoning_profile": "gpt-5.5"
@@ -700,13 +904,16 @@
           {
             "over_prompt_tokens": 272000,
             "input_per_million": 0.4,
-            "output_per_million": 1.8
+            "output_per_million": 1.8,
+            "cached_input_per_million": 0.04
           }
         ]
       },
       "display_name": "GPT-5.6 Luna",
       "tier": "mini",
       "deprecated": false,
+      "verified_at": "2026-12-25",
+      "_note": "Long-context (>272K) tier per the live page 2026-12-25: $0.40 in / $1.80 out / $0.04 cached.",
       "max_output_tokens": 128000,
       "reasoning_model": true,
       "reasoning_profile": "gpt-5.5"
@@ -727,7 +934,9 @@
       },
       "display_name": "GPT-5",
       "tier": "flagship",
-      "deprecated": false,
+      "deprecated": true,
+      "verified_at": "2026-12-25",
+      "_note": "Retired at the wire 2026-12-25: chat-completions answers HTTP 404 'The model `gpt-5` has been deprecated'; absent from the live models list (receipt research/fetched-2026-12-25/wire-receipts.md).",
       "max_output_tokens": 128000,
       "reasoning_model": true,
       "reasoning_profile": "gpt-5"
@@ -748,7 +957,9 @@
       },
       "display_name": "GPT-5 mini",
       "tier": "mini",
-      "deprecated": false,
+      "deprecated": true,
+      "verified_at": "2026-12-25",
+      "_note": "Retired at the wire 2026-12-25: chat-completions answers HTTP 404 'The model `gpt-5-mini` has been deprecated'; absent from the live models list (receipt research/fetched-2026-12-25/wire-receipts.md).",
       "max_output_tokens": 128000,
       "reasoning_model": true,
       "reasoning_profile": "gpt-5"
@@ -769,7 +980,9 @@
       },
       "display_name": "GPT-5 nano",
       "tier": "nano",
-      "deprecated": false,
+      "deprecated": true,
+      "verified_at": "2026-12-25",
+      "_note": "Retired at the wire 2026-12-25: chat-completions answers HTTP 404 'The model `gpt-5-nano` has been deprecated'; absent from the live models list (receipt research/fetched-2026-12-25/wire-receipts.md).",
       "max_output_tokens": 128000,
       "reasoning_model": true,
       "reasoning_profile": "gpt-5"
@@ -1116,7 +1329,9 @@
       "context_window": 1048576,
       "display_name": "GPT-5 Pro",
       "tier": "flagship",
-      "deprecated": false,
+      "deprecated": true,
+      "verified_at": "2026-12-25",
+      "_note": "Retired at the wire 2026-12-25: chat-completions answers HTTP 404 'The model `gpt-5-pro` has been deprecated'; absent from the live models list (receipt research/fetched-2026-12-25/wire-receipts.md).",
       "pricing": {
         "input_per_million": 15.0,
         "output_per_million": 120.0
@@ -1148,8 +1363,9 @@
       },
       "display_name": "o3",
       "tier": "flagship",
-      "deprecated": false,
-      "_note": "Verified 2026-09-19 (standard tier; was stale at $10/$40).",
+      "deprecated": true,
+      "verified_at": "2026-12-25",
+      "_note": "Verified 2026-09-19 (standard tier; was stale at $10/$40). Retired at the wire 2026-12-25: chat-completions answers HTTP 404 'The model `o3` has been deprecated'; absent from the live models list (receipt research/fetched-2026-12-25/wire-receipts.md).",
       "max_output_tokens": 100003,
       "reasoning_model": true,
       "reasoning_profile": "o3"
@@ -1158,7 +1374,9 @@
       "context_window": 262144,
       "display_name": "o3 Pro",
       "tier": "flagship",
-      "deprecated": false,
+      "deprecated": true,
+      "verified_at": "2026-12-25",
+      "_note": "Retired at the wire 2026-12-25: chat-completions answers HTTP 404 'The model `o3-pro` has been deprecated'; absent from the live models list (receipt research/fetched-2026-12-25/wire-receipts.md).",
       "pricing": {
         "input_per_million": 20.0,
         "output_per_million": 80.0
@@ -1308,7 +1526,7 @@
     "gpt-4o-mini-transcribe": {
       "capabilities": {
         "completion": false,
-        "audio": true
+        "audio_transcribe": true
       },
       "verified_at": "2026-10-16",
       "pricing": {
@@ -1322,7 +1540,7 @@
     "gpt-4o-mini-transcribe-2025-03-20": {
       "capabilities": {
         "completion": false,
-        "audio": true
+        "audio_transcribe": true
       },
       "pricing": {
         "input_per_million": 1.25,
@@ -1334,7 +1552,7 @@
     "gpt-4o-mini-transcribe-2025-12-15": {
       "capabilities": {
         "completion": false,
-        "audio": true
+        "audio_transcribe": true
       },
       "pricing": {
         "input_per_million": 1.25,
@@ -1346,7 +1564,7 @@
     "gpt-4o-mini-tts": {
       "capabilities": {
         "completion": false,
-        "audio": true
+        "audio_speak": true
       },
       "deprecated": true,
       "verified_at": "2026-10-16",
@@ -1361,7 +1579,7 @@
     "gpt-4o-mini-tts-2025-03-20": {
       "capabilities": {
         "completion": false,
-        "audio": true
+        "audio_speak": true
       },
       "deprecated": true,
       "pricing": {
@@ -1374,7 +1592,7 @@
     "gpt-4o-mini-tts-2025-12-15": {
       "capabilities": {
         "completion": false,
-        "audio": true
+        "audio_speak": true
       },
       "deprecated": true,
       "pricing": {

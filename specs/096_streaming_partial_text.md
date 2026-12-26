@@ -80,7 +80,10 @@ class _StreamSession:
                  "_text_parts", "clean_exit")
 
     def note_chunk(self, chunk: StreamChunk) -> None:
-        """Track a yielded chunk: last-chunk + partial-text accumulation."""
+        """Track a yielded chunk: last-chunk + partial-text accumulation
+        (+ the aggregate streamed-text cap: a running total over
+        ``max_stream_text`` raises ``LLMKitStreamTextOverflowError``,
+        default ``DEFAULT_MAX_STREAM_TEXT``)."""
         self.last_chunk = chunk
         if chunk.text:
             self._text_parts.append(chunk.text)
@@ -91,13 +94,13 @@ class _StreamSession:
         """Apply the stream error policy; return the error to raise."""
         # LLMKitStreamError: returned as the SAME object (identity,
         #   traceback, and original message preserved); the session's
-        #   partial_text is attached in place (the provider's own is
-        #   usually empty).
+        #   partial_text is a merge: the session's buffer rides in
+        #   front of the provider's own (usually empty).
         # LLMKitAuthError / LLMKitRateLimitError / LLMKitNotSupportedError / LLMKitQuotaError
         #   pass through unwrapped --
         #   actionable errors the caller catches specifically.
         # LLMKitStreamTimeoutError: returned as the SAME object with the
-        #   session's partial_text attached in place.
+        #   session's partial_text merged in front of the provider's own.
         # Everything else: wrapped in a NEW LLMKitStreamError with
         #   partial_text attached; the call site preserves the
         #   original as __cause__.
@@ -136,7 +139,11 @@ The client wrapper catches **all** exceptions from the provider
 iterator except types that pass through unchanged:
 `LLMKitAuthError` (actionable — callers catch it specifically),
 `LLMKitRateLimitError` (actionable), `LLMKitQuotaError` (actionable),
-`LLMKitNotSupportedError` (actionable — capability error, not a stream error).
+`LLMKitNotSupportedError` (actionable — capability error, not a
+stream error), `LLMKitRequestError`, `LLMKitConfigurationError`,
+and `LLMKitLifecycleError` (a caller-input or permanent fault
+arrives typed at the call site, never as a stream error carrying
+partial text).
 `LLMKitStreamError` and `LLMKitStreamTimeoutError` are returned as the SAME
 instance with the session's accumulated `partial_text` attached in
 place (the provider's own `partial_text` is usually empty — it can't

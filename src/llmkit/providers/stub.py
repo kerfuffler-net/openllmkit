@@ -41,13 +41,12 @@ class StubProvider(LLMProvider):
     # the ONE class-slot writer in the codebase. Direct construction
     # writes an instance shadow so >1 directly-constructed stub
     # coexists without clobbering each other (or the registry's
-    # pre-bound fact) -- a parallel-build race previously overwrote
-    # the CLASS slot through this constructor; instance shadows and
-    # the registry read cannot race.
+    # pre-bound fact) -- instance shadows and the registry read
+    # cannot race.
     # The plain annotation is load-bearing: __init__ writes the
     # instance shadow, and a ClassVar annotation would refuse it.
     _reason: str = ""
-    def __init__(self, key: str = "", reason: str = "") -> None:
+    def __init__(self, key: str, reason: str = "") -> None:
         # Assign provider_key BEFORE super().__init__(): the base
         # constructor requires a non-empty key (it raises
         # LLMKitConfigurationError otherwise), so the stub must
@@ -126,3 +125,14 @@ class StubProvider(LLMProvider):
 
     async def aspeak(self, *args: Any, **kwargs: Any) -> Any:
         self._unavailable("aspeak")
+
+    # The unavailable face covers the calls the mixin surface can
+    # reach: fetch_model_info (the resolution ladder's live hook) is a
+    # mixin face with no typed default on a stub. Opt-in capability
+    # tiers (exact_tokens, generate_image) ride the ABC defaults on
+    # purpose: NotSupported = capability absent (the stub doctrine vs
+    # Unavailable = not-implemented-yet), pinned by their own test
+    # homes.
+
+    def fetch_model_info(self, model_id: str) -> "ModelInfo | None":
+        self._unavailable("fetch_model_info")

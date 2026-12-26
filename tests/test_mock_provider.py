@@ -1,6 +1,6 @@
 """Tests for ``MockLLMProvider`` (the test double in ``llmkit.providers.mock``).
 
-CallRecord dataclass, 4 mock models, default deterministic
+CallRecord dataclass, 6 mock models, default deterministic
 mode, async support, error simulation.
 """
 
@@ -33,15 +33,17 @@ class TestCallRecord:
 
 
 class TestMockModels:
-    def test_list_models_returns_four_names(self):
+    def test_list_models_names_all_rows(self):
         mock = MockLLMProvider()
         models = mock.list_models()
-        assert models == ["helmsman", "navigator", "lookout", "compass"]
+        assert models == [
+            "helmsman", "navigator", "lookout", "compass", "canvas", "sketch"
+        ]
 
-    def test_list_models_full_returns_four_model_infos(self):
+    def test_list_models_full_returns_all_model_infos(self):
         mock = MockLLMProvider()
         infos = mock.list_models_full()
-        assert len(infos) == 4
+        assert len(infos) == 6
         assert all(isinstance(i, ModelInfo) for i in infos)
 
     def test_helmsman_capabilities(self):
@@ -261,7 +263,9 @@ class TestFailNext:
         with pytest.raises(RuntimeError, match="oops"):
             mock.list_models()
         # Subsequent call is normal.
-        assert mock.list_models() == ["helmsman", "navigator", "lookout", "compass"]
+        assert mock.list_models() == [
+            "helmsman", "navigator", "lookout", "compass", "canvas", "sketch"
+        ]
 
 
 class TestResponsesException:
@@ -411,6 +415,29 @@ def test_fail_next_n_fires_n_times_then_normal():
             mock.complete(CompletionRequest("helmsman", [Message(Role.USER, "hi")]))
     resp = mock.complete(CompletionRequest("helmsman", [Message(Role.USER, "hi")]))
     assert resp.model == "helmsman"
+
+
+def test_fail_next_n_traceback_chain_does_not_grow():
+    """Multi-shot raises keep one propagation path each: the error's
+    traceback resets per raise (no linear chain growth), identity is
+    preserved, and a set ``__cause__`` survives."""
+    mock = MockLLMProvider()
+    err = LLMKitRateLimitError("mock", 429, "slow down")
+    err.__cause__ = ValueError("upstream")
+    mock.fail_next_n(err, 3)
+    lens = []
+    for _ in range(3):
+        with pytest.raises(LLMKitRateLimitError) as exc_info:
+            mock.complete(CompletionRequest("m1", [Message(Role.USER, "hi")]))
+        assert exc_info.value is err
+        assert isinstance(exc_info.value.__cause__, ValueError)
+        tb = exc_info.value.__traceback__
+        depth = 0
+        while tb is not None:
+            depth += 1
+            tb = tb.tb_next
+        lens.append(depth)
+    assert lens[0] == lens[1] == lens[2], lens
 
 
 @pytest.mark.asyncio

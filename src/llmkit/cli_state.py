@@ -125,14 +125,15 @@ class SlashResult:
 
     Fields:
 
-    - ``handled``: True if the command was recognized. The
-      REPL loop uses this to decide whether to fall through
-      to the model (an unrecognized slash command should
-      not be sent to the model as a user prompt). The
-      ``Unknown command`` error handler returns True with
-      an error message; the loop treats that as "handled,
-      don't send to model".
-    - ``should_quit``: True if the REPL should exit. Set by
+    - ``handled``: true on every sanctioned factory result
+      (``ok`` / ``quit`` / the ``require_client`` guards) --
+      a slash line never reaches the model as a user
+      prompt, structurally: the REPL loop dispatches every
+      ``/``-line and continues, and unrecognized commands
+      route to the ``Unknown command`` handler. The loop
+      reads ``should_quit``, not this field; the field is
+      free for direct construction (tests, embedders) and
+      stays the result's data face for handlers and tests.
       ``/quit`` / ``/exit`` / ``/q``. The loop returns
       ``EXIT_OK`` when this is True.
     - ``messages``: a list of strings to print to stderr

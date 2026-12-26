@@ -22,6 +22,29 @@ from llmkit.errors import (
 from llmkit.types import ChatResponse, ToolCall, empty_usage
 
 
+def _usage_count_typed(
+    provider_key: str, name: str, value: Any,
+) -> int | None:
+    """One typed-count gate for every usage slot: an absence rides
+    None (the canonical cache slot); a non-integer (bool included)
+    or a negative count refuses typed with the sign named for a
+    type-correct value."""
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise LLMKitMalformedResponseError(
+            provider_key, None,
+            f"usage slot: {name} is {type(value).__name__}, "
+            "not an integer token count",
+        )
+    if value < 0:
+        raise LLMKitMalformedResponseError(
+            provider_key, None,
+            f"usage slot: {name} is a negative token count ({value})",
+        )
+    return value
+
+
 @dataclass
 class ResponsesResult(ChatResponse):
     """The Responses wire face on the canonical response.
@@ -182,24 +205,40 @@ def _responses_response_to_chat(
         # the canonical set, and the count slots integer-gated at the
         # parse face (the family taxonomy: provider data-shape errors
         # are the malformed face, never a caller-input error).
-        for _slot in ("input_tokens", "output_tokens"):
-            _v = usage_raw.get(_slot)
-            if _v is not None and (isinstance(_v, bool)
-                                   or not isinstance(_v, int)):
-                raise LLMKitMalformedResponseError(
-                    provider_key, None,
-                    f"usage slot: {_slot} is {type(_v).__name__}, "
-                    "not an integer token count",
-                )
+        for _slot in ("input_tokens", "output_tokens", "reasoning_tokens",
+                      "cached_input_tokens"):
+            # One gate, one honest message: type faults name the
+            # type, sign faults name the sign (B2's own face).
+            _usage_count_typed(
+                provider_key, _slot, usage_raw.get(_slot))
         usage = empty_usage()
         usage["input_tokens"] = usage_raw.get("input_tokens")
         usage["output_tokens"] = usage_raw.get("output_tokens")
         out_details = usage_raw.get("output_tokens_details")
+        if out_details is not None and not isinstance(out_details, dict):
+            # One discipline beside the container face (output's non-list
+            # refuses typed): a malformed detail object is a wire fault,
+            # never a silent skip on the slots this gate hardens.
+            raise LLMKitMalformedResponseError(
+                provider_key, None,
+                "usage slot: output_tokens_details is "
+                f"{type(out_details).__name__}, not an object",
+            )
         if isinstance(out_details, dict):
-            usage["reasoning_tokens"] = out_details.get("reasoning_tokens")
+            usage["reasoning_tokens"] = _usage_count_typed(
+                provider_key, "output_tokens_details.reasoning_tokens",
+                out_details.get("reasoning_tokens"))
         in_details = usage_raw.get("input_tokens_details")
+        if in_details is not None and not isinstance(in_details, dict):
+            raise LLMKitMalformedResponseError(
+                provider_key, None,
+                "usage slot: input_tokens_details is "
+                f"{type(in_details).__name__}, not an object",
+            )
         if isinstance(in_details, dict):
-            usage["cached_input_tokens"] = in_details.get("cached_tokens")
+            usage["cached_input_tokens"] = _usage_count_typed(
+                provider_key, "input_tokens_details.cached_tokens",
+                in_details.get("cached_tokens"))
 
     store = data.get("store")
     return ResponsesResult(

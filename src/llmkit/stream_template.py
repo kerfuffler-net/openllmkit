@@ -58,6 +58,16 @@ Design notes (the decisions this template locks in):
   GeneratorExit/CancelledError is in flight raises
   RuntimeError('generator ignored GeneratorExit'); the
   structure, not each closure's vigilance, guarantees safety.
+- **The programming-shaped passthrough**: a deterministic hook bug
+  (TypeError, AttributeError, KeyError, ValueError) keeps its own
+  face -- never wrapped into the retryable status-None form, never
+  retried. An UNNAMED bare failure outside those faces lands typed
+  as the declared non-retryable hook face (the classifier reads
+  ``retryable=False``; a deterministic bug never burns the budget)
+  while staying inside the LLMKitError hierarchy, with the original
+  riding ``__cause__``. The exceptions are the decode faces (``json.JSONDecodeError``,
+  ``UnicodeDecodeError`` -- ValueError subclasses), which ride the
+  retryable wrap so the documented transient-decode retry stays live.
 - **Preflight validation parity (all providers)**: the
   template enforces the empty-list guard (naming the method --
   the message is pinned) and full ``validate_messages`` for
@@ -72,6 +82,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, AsyncGenerator, Callable, Generator, Iterable
 
+import json
 import logging
 import ssl
 
@@ -94,6 +105,16 @@ if TYPE_CHECKING:
     from llmkit.types import StreamChunk
 
 __all__ = ["StreamHooks", "build_stream_timeout", "stream_http_error", "stream_template", "astream_template"]
+
+
+class _UnnamedHookFaceError(LLMKitProviderError):
+    """The unnamed-hook-face wrap: a bare non-ProviderError failure
+    outside every documented passthrough face. Declared
+    non-retryable: a deterministic bug or an exotic failure face
+    never burns the retry budget; the typed caller-facing hierarchy
+    holds and the original rides ``__cause__``."""
+
+    retryable = False
 
 
 def build_stream_timeout(connect: float, read: float) -> httpx.Timeout:
@@ -276,13 +297,16 @@ def stream_template(
     except httpx.ReadTimeout as e:
         # A read timeout anywhere in the request lifetime (context
         # entry's header read, or mid-stream between chunks) is the
-        # typed LLMKitStreamTimeoutError (spec 095).
+        # typed LLMKitStreamTimeoutError (spec 095). The lifecycle
+        # records the errored exit: a late final-chunk build must not
+        # ride a truncated marker onto an already-failing stream.
+        lifecycle.mark_errored()
         raise lifecycle.read_timeout_error(e) from e
     except (httpx.HTTPError, ssl.SSLError) as e:
-        # Connect/TLS/send-phase transport failure (context entry)
-        # -- wrapped so consumers catching LLMKitError see every
-        # failure, per errors.py. Mid-stream transport failures hit
-        # the same mapping after propagating out of the pump.
+        # Connect/TLS/send-phase transport failure (context entry):
+        # wrapped as LLMKitProviderError so the typed family carries
+        # transport failures. Mid-stream transport failures hit the
+        # same mapping after propagating out of the pump.
         lifecycle.mark_errored()
         raise LLMKitProviderError(
             provider_key, None, f"transport error: {e}"
@@ -290,21 +314,33 @@ def stream_template(
     except LLMKitError:
         lifecycle.mark_errored()
         raise
-    except TypeError:
-        # A deterministic hook bug keeps its own face: retry.py pins
-        # TypeError as a permanent (non-retryable) member, while the
-        # wrapped status-None form reads retryable to the classifier
-        # and would burn the retry budget on a non-transient bug.
+    except (json.JSONDecodeError, UnicodeDecodeError) as e:
+        # A decode failure is a PROTOCOL face, not a programming bug:
+        # it rides the retryable status-None wrap so the documented
+        # transient-decode retry stays live. The arm sits BEFORE the
+        # programming-shaped family: both decode errors are ValueError
+        # subclasses and would otherwise be swallowed by it.
+        lifecycle.mark_errored()
+        raise LLMKitProviderError(
+            provider_key, None, f"stream decode failed: {e}"
+        ) from e
+    except (TypeError, AttributeError, KeyError, ValueError):
+        # A deterministic hook bug keeps its own face: the retry
+        # classifier reads TypeError as a permanent member (retry.py)
+        # and the other three fall through to its deny default --
+        # all non-retryable. The wrapped status-None form would read
+        # retryable and burn the retry budget on a non-transient bug.
         lifecycle.mark_errored()
         raise
     except Exception as e:
-        # A non-transport failure inside the provider's hooks (a
-        # step_fn or payload-build bug) still lands typed: the
-        # caller-facing streaming contract is the LLMKitError
-        # hierarchy. GeneratorExit/CancelledError are BaseException
-        # and keep their pass-through above this arm.
+        # An unnamed bare failure outside the documented passthrough
+        # faces stays inside the typed LLMKitError hierarchy as the
+        # declared non-retryable hook face: the classifier reads the
+        # declaration, so a deterministic bug never burns the retry
+        # budget. GeneratorExit/CancelledError are BaseException and
+        # keep their pass-through above this arm.
         lifecycle.mark_errored()
-        raise LLMKitProviderError(
+        raise _UnnamedHookFaceError(
             provider_key, None, f"stream pump failed: {e}"
         ) from e
     finally:
@@ -316,8 +352,7 @@ def stream_template(
         # yield happens AFTER it, outside every handler, where
         # an in-flight exception simply skips it. The structure
         # guarantees the safety for every final_chunk_fn, bare
-        # or lifecycle-aware (the old contract relied on each
-        # provider's closure noticing the exit cause).
+        # or lifecycle-aware.
         # note_finally_exception() runs FIRST: its contract
         # (stream_lifecycle) is exactly this block -- BaseException
         # paths (CancelledError/KeyboardInterrupt/GeneratorExit)
@@ -408,6 +443,10 @@ async def astream_template(
                 # -- and the pump still closes exactly once.
                 await _aclose_quietly(pump_gen, _LOG, provider_key, method)
     except httpx.ReadTimeout as e:
+        # A read timeout (header read or mid-stream) is the typed
+        # LLMKitStreamTimeoutError; the lifecycle records the errored
+        # exit so a late final-chunk build stays off a failing stream.
+        lifecycle.mark_errored()
         raise lifecycle.read_timeout_error(e) from e
     except (httpx.HTTPError, ssl.SSLError) as e:
         lifecycle.mark_errored()
@@ -417,21 +456,33 @@ async def astream_template(
     except LLMKitError:
         lifecycle.mark_errored()
         raise
-    except TypeError:
-        # A deterministic hook bug keeps its own face: retry.py pins
-        # TypeError as a permanent (non-retryable) member, while the
-        # wrapped status-None form reads retryable to the classifier
-        # and would burn the retry budget on a non-transient bug.
+    except (json.JSONDecodeError, UnicodeDecodeError) as e:
+        # A decode failure is a PROTOCOL face, not a programming bug:
+        # it rides the retryable status-None wrap so the documented
+        # transient-decode retry stays live. The arm sits BEFORE the
+        # programming-shaped family: both decode errors are ValueError
+        # subclasses and would otherwise be swallowed by it.
+        lifecycle.mark_errored()
+        raise LLMKitProviderError(
+            provider_key, None, f"stream decode failed: {e}"
+        ) from e
+    except (TypeError, AttributeError, KeyError, ValueError):
+        # A deterministic hook bug keeps its own face: the retry
+        # classifier reads TypeError as a permanent member (retry.py)
+        # and the other three fall through to its deny default --
+        # all non-retryable. The wrapped status-None form would read
+        # retryable and burn the retry budget on a non-transient bug.
         lifecycle.mark_errored()
         raise
     except Exception as e:
-        # A non-transport failure inside the provider's hooks (a
-        # step_fn or payload-build bug) still lands typed: the
-        # caller-facing streaming contract is the LLMKitError
-        # hierarchy. GeneratorExit/CancelledError are BaseException
-        # and keep their pass-through above this arm.
+        # An unnamed bare failure outside the documented passthrough
+        # faces stays inside the typed LLMKitError hierarchy as the
+        # declared non-retryable hook face: the classifier reads the
+        # declaration, so a deterministic bug never burns the retry
+        # budget. GeneratorExit/CancelledError are BaseException and
+        # keep their pass-through above this arm.
         lifecycle.mark_errored()
-        raise LLMKitProviderError(
+        raise _UnnamedHookFaceError(
             provider_key, None, f"stream pump failed: {e}"
         ) from e
     finally:
@@ -443,8 +494,7 @@ async def astream_template(
         # yield happens AFTER it, outside every handler, where
         # an in-flight exception simply skips it. The structure
         # guarantees the safety for every final_chunk_fn, bare
-        # or lifecycle-aware (the old contract relied on each
-        # provider's closure noticing the exit cause).
+        # or lifecycle-aware.
         # note_finally_exception() runs FIRST: its contract
         # (stream_lifecycle) is exactly this block -- BaseException
         # paths (CancelledError/KeyboardInterrupt/GeneratorExit)

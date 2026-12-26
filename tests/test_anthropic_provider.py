@@ -272,7 +272,7 @@ class TestAnthropicComplete:
         assert "system" not in payload
 
     def test_format_schema_strict_unsupported_model_raises(self, monkeypatch):
-        # spec 105 / D2: the model gate rejects structured outputs on a
+        # spec 105: the model gate rejects structured outputs on a
         # model the bundled data marks as unsupported: the only
         # bundled structured_output=false row (claude-opus-4-1) was retired
         # (the API answers 404), so the gate is exercised with a stubbed
@@ -295,7 +295,7 @@ class TestAnthropicComplete:
         client._transport._client.post.assert_not_called()
 
     def test_format_schema_strict_unsupported_feature_raises(self):
-        # spec 105 / D1: the client-side validator rejects a documented
+        # spec 105: the client-side validator rejects a documented
         # unsupported feature (numeric constraint) before any HTTP traffic.
         client = _make_provider()
         client._transport._client = MagicMock()
@@ -865,21 +865,23 @@ class TestAnthropicTools:
         assert payload["max_tokens"] == 25000
 
     def test_options_thinking_budget_refusal_faces(self):
-        """options['thinking'] rides the resolver path's budget gates: a missing
-        or malformed budget_tokens refuses typed as a configuration error, a
-        non-dict shape refuses as a request error, and each message names the
+        """options['thinking'] rides the budget gates on its own
+        face: a missing or malformed budget_tokens refuses typed as
+        a per-call request error (the caller's hand-set option
+        value, not a configuration failure), a non-dict shape
+        refuses as a request error, and each message names the
         options source (the caller's hand-set spelling)."""
         client = _make_provider()
         client._transport._client = MagicMock()
-        with pytest.raises(LLMKitConfigurationError, match="options"):
+        with pytest.raises(LLMKitRequestError, match="options"):
             client.complete(CompletionRequest("claude-sonnet-4-5",
             [Message(Role.USER, "hi")],
             options={"thinking": {"type": "enabled"}}))
-        with pytest.raises(LLMKitConfigurationError, match="budget_tokens"):
+        with pytest.raises(LLMKitRequestError, match="budget_tokens"):
             client.complete(CompletionRequest("claude-sonnet-4-5",
             [Message(Role.USER, "hi")],
             options={"thinking": {"type": "enabled", "budget_tokens": 0}}))
-        with pytest.raises(LLMKitConfigurationError, match="budget_tokens"):
+        with pytest.raises(LLMKitRequestError, match="budget_tokens"):
             client.complete(CompletionRequest("claude-sonnet-4-5",
             [Message(Role.USER, "hi")],
             options={"thinking": {"type": "enabled", "budget_tokens": "20000"}}))
@@ -889,7 +891,6 @@ class TestAnthropicTools:
             options={"thinking": "enabled"}))
 
     # -- disable_parallel_tool_use ------------------------------------------
-
     def test_tool_choice_disable_parallel_tool_use(self):
         """ToolChoice.disable_parallel_tool_use=True adds the flag to wire shape."""
         client = _make_provider()
@@ -1759,3 +1760,19 @@ def test_anthropic_error_paths_degrade_on_a_faceless_double():
             CompletionRequest("claude-x", [Message(Role.USER, "hi")])
         )
     assert ei.value.message == "HTTP 401"
+
+
+def test_fetch_model_info_flight_lock_survives_a_failed_fetch():
+    """The per-id flight lock is LONG-LIVED (the metadata seam's
+    law): the holder never pops it in its finally -- a failed fetch
+    leaves the lock registered and the NEXT call retries through
+    the same lock."""
+    client = _make_provider()
+    client._transport.get = MagicMock(
+        side_effect=RuntimeError("no server"))
+    with pytest.raises(RuntimeError):
+        client.fetch_model_info("claude-x")
+    first_lock = client._fetch_inflight["claude-x"]
+    with pytest.raises(RuntimeError):
+        client.fetch_model_info("claude-x")
+    assert client._fetch_inflight["claude-x"] is first_lock

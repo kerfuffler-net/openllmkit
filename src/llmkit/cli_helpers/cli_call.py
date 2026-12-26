@@ -31,23 +31,24 @@ def cli_handle_error(
 ) -> int:
     """Map a caught exception to a CLI exit code.
 
-    Prints a user-facing error message to stderr and returns the
-    suggested exit code. KeyboardInterrupt maps to the SIGINT exit
-    code (EXIT_INTERRUPTED -- user-initiated, not a crash); the
-    control-flow pair (SystemExit, GeneratorExit) re-raises (its
+    Prints the user-facing error line (an LLMKitError through
+    print_error, other faces as the type line) and returns the
+    suggested exit code -- EXCEPT KeyboardInterrupt, which maps with
+    NO print: the catching edge owns the [interrupted] face
+    (main's handler, the stream-construction catches, the iteration
+    helpers) and each flow prints exactly once; the control-flow pair (SystemExit, GeneratorExit) re-raises (its
     contracts are the exit-code carrier and generator teardown,
     never a return value). Debug-mode
     traceback display is the caller's job (the cli.py / complete.py
     edge handlers re-raise; repl.py prints the traceback and keeps
-    the REPL alive) -- the print+int contract vs. the debug re-raise
-    are split between this function and cli_handle_error_debug.
+    the REPL alive) -- the debug re-raise is
+    cli_handle_error_debug's whole job.
     """
-    # Ctrl-C mid-call is user-initiated, not an error --
-    # map to the standard SIGINT exit code (EXIT_INTERRUPTED) for
-    # consistency with the CLI's stream-construction and iteration
-    # handlers, which already special-case KeyboardInterrupt.
+    # Ctrl-C mid-call is user-initiated, not an error: map to the
+    # standard SIGINT exit code. The [interrupted] line is the
+    # catching edge's own print (one face per flow); the mapping
+    # stays print-free for it.
     if isinstance(e, KeyboardInterrupt):
-        print("[interrupted]", file=sys.stderr)
         return EXIT_INTERRUPTED
     if isinstance(e, (SystemExit, GeneratorExit)):
         # Control-flow exits own their own contract: SystemExit
@@ -85,16 +86,20 @@ def cli_handle_error_debug(
     ``debug=True`` re-raises after the mapping (the CLI edge shows the
     full traceback via the interpreter's default handler; the REPL
     caller catches it, prints the traceback, and keeps the REPL
-    alive). ``debug=False`` returns the mapped code. The mapping and
-    its friendly line run on BOTH faces (the exit face never depends
-    on the debug flag); debug only adds the re-raise. Under the CLI
-    edge the numeric exit is the interpreter's unhandled-raise face;
-    the mapped code prints for the REPL caller, which catches and
-    continues. This is the ONLY place in the CLI error path where a
-    call can raise --
-    cli_handle_error itself is pure (print + return int).
+    alive). ``debug=False`` returns the mapped code. KeyboardInterrupt
+    is the one exception that never re-raises: it maps print-free and
+    returns, so main's own [interrupted] catch stays the single face.
+    Under the CLI edge the numeric exit is the interpreter's
     """
     code = cli_handle_error(e)
+    if e.__class__ is KeyboardInterrupt:
+        # The KI face is the catching edge's own [interrupted] print;
+        # debug mode adds nothing to it -- return the mapped code like
+        # every other face (a re-raise here would surface an
+        # interpreter interrupt face instead of the mapped exit).
+        return code
     if debug:
+        # No debug re-raise lives in cli_handle_error itself; the
+        # debug re-raise is this wrapper's whole job.
         raise e
     return code

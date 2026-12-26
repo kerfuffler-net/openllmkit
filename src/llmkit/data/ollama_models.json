@@ -72,7 +72,7 @@
     {
       "prefix": "whisper",
       "capabilities": {
-        "audio": true,
+        "audio_transcribe": true,
         "completion": false
       },
       "complete": true
@@ -184,7 +184,7 @@
         "vision": true,
         "tool_use": true,
         "thinking": true,
-        "audio": true
+        "audio_transcribe": true
       },
       "complete": true
     },
@@ -193,7 +193,7 @@
       "capabilities": {
         "completion": true,
         "vision": true,
-        "audio": true
+        "audio_transcribe": true
       },
       "complete": true
     },
@@ -657,7 +657,7 @@
         "vision": true,
         "tool_use": true,
         "thinking": true,
-        "audio": true
+        "audio_transcribe": true
       },
       "_note": "Library index 2026-09-21: vision+tools+thinking+audio. Live :31b-cloud /api/show 2026-09-21 lists completion/tools/thinking/vision (no audio for that tag); family-level audio retained per the library."
     },
@@ -1040,7 +1040,7 @@
       "capabilities": {
         "completion": true,
         "vision": true,
-        "audio": true,
+        "audio_transcribe": true,
         "tool_use": false
       },
       "_note": "Library 2026-09-21: e2b/e4b on-device, audio."

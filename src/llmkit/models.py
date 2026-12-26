@@ -63,7 +63,8 @@ __all__ = [
 
 # Ollama's native ``capabilities`` array values mapped to canonical
 # capability names (Ollama's "insert" is a text-insertion capability,
-# carried as completion).
+# carried as completion; its "audio" is the audio-INPUT face -- the
+# speak door has no ollama wire).
 OLLAMA_CAPABILITY_MAP: dict[str, str] = {
     "completion": "completion",
     "vision": "vision",
@@ -71,7 +72,7 @@ OLLAMA_CAPABILITY_MAP: dict[str, str] = {
     "tools": "tool_use",
     "thinking": "thinking",
     "insert": "completion",
-    "audio": "audio",
+    "audio": "audio_transcribe",
 }
 
 # Anthropic's native capability keys (/v1/models) mapped to canonical
@@ -108,7 +109,8 @@ def render_capabilities(info: ModelInfo) -> str:
             thinking:            supported
             code_execution:      not supported
             structured_output:   not supported
-            audio:               not supported
+            audio_transcribe:    not supported
+            audio_speak:         not supported
             pdf:                 not supported
     """
     lines: list[str] = []

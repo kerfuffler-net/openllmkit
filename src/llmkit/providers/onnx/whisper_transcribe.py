@@ -377,19 +377,32 @@ class WhisperTranscriber:
         and the note names the failed chunk + reason. Typed caller
         and install refusals still fail loud.
         """
-        samples = load_audio(audio, sample_rate=self.sample_rate)
-        duration = float(len(samples) / self.sample_rate)
-        mel = log_mel(
-            samples,
-            n_mels=self.n_mels,
-            n_fft=self.n_fft,
-            hop_length=self.hop_length,
-            chunk_frames=self.chunk_frames,
-        )
-        # language: explicit option > default_language > detect
-        lang = language or self.default_language
-        if lang is None:
-            lang = self.detect_language(mel)
+        from llmkit.errors import LLMKitError
+        # The boundary net maps the loop-external engine faces (audio
+        # decode, mel build, language detection) to the LLMKitError
+        # base like embed()'s -- a raw engine escape never crosses to
+        # the caller.
+        try:
+            samples = load_audio(audio, sample_rate=self.sample_rate)
+            duration = float(len(samples) / self.sample_rate)
+            mel = log_mel(
+                samples,
+                n_mels=self.n_mels,
+                n_fft=self.n_fft,
+                hop_length=self.hop_length,
+                chunk_frames=self.chunk_frames,
+            )
+            # language: explicit option > default_language > detect
+            lang = language or self.default_language
+            if lang is None:
+                lang = self.detect_language(mel)
+        except LLMKitError:
+            raise
+        except Exception as e:
+            raise LLMKitError(
+                f"whisper transcription pre-decode failed "
+                f"({type(e).__name__}): {e}"
+            ) from e
         lang_tok = self._tok.language_token(lang)
         base_prompt = [
             self._tok.sot, lang_tok, self._tok.transcribe, self._tok.no_timestamps,
@@ -401,16 +414,27 @@ class WhisperTranscriber:
         texts: list[str] = []
         notes: list[str] = []
         seek = 0
-        from llmkit.errors import (
-            LLMKitConfigurationError,
-            LLMKitRequestError,
-        )
         while seek < content_frames:
             seg = min(self.chunk_frames, content_frames - seek)
-            chunk_mel = pad_or_trim_frames(mel[:, seek:seek + seg], self.chunk_frames)
-            hidden = self._enc.run(
-                [self._enc_out], {self._enc_in: chunk_mel[None].astype(np.float32)}
-            )[0]
+            try:
+                chunk_mel = pad_or_trim_frames(
+                    mel[:, seek:seek + seg], self.chunk_frames)
+                hidden = self._enc.run(
+                    [self._enc_out],
+                    {self._enc_in: chunk_mel[None].astype(np.float32)},
+                )[0]
+            except LLMKitError:
+                raise
+            except Exception as e:
+                # A per-chunk encoder failure is engine-shaped (the
+                # mel matrix is already built): typed at the boundary,
+                # engine-fatal -- the per-chunk degrade stays the
+                # decode face's law.
+                raise LLMKitError(
+                    f"whisper transcription encoder failed on chunk "
+                    f"{seek // self.chunk_frames + 1} "
+                    f"({type(e).__name__}): {e}"
+                ) from e
             # continuation prompt: [sot_prev] + last-223 text tokens + base
             prompt = list(base_prompt)
             if all_tokens:
@@ -419,9 +443,9 @@ class WhisperTranscriber:
             chunk_idx = seek // self.chunk_frames + 1
             try:
                 tokens, loop_fired = self._decode_chunk(hidden, prompt)
-            except (LLMKitConfigurationError, LLMKitRequestError):
-                # Caller-input and install faces fail loud: a decoded
-                # partial would mask a bad request or a broken install.
+            except LLMKitError:
+                # Typed faces ride the base: a typed engine fault
+                # re-raises, never degrading into a chunk note.
                 raise
             except Exception as e:
                 if isinstance(
@@ -456,7 +480,15 @@ class WhisperTranscriber:
                 )
             text_tokens = [t for t in tokens if t < self._tok.eot]
             all_tokens.extend(text_tokens)
-            texts.append(self._tok.decode(text_tokens))
+            try:
+                texts.append(self._tok.decode(text_tokens))
+            except LLMKitError:
+                raise
+            except Exception as e:
+                raise LLMKitError(
+                    f"whisper transcription decode failed after chunk "
+                    f"{chunk_idx} ({type(e).__name__}): {e}"
+                ) from e
             seek += seg
         text = " ".join(t.strip() for t in texts if t.strip())
         note = "; ".join(notes) if notes else None

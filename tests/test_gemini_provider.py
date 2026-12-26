@@ -1246,7 +1246,7 @@ class TestGeminiTransportErrors:
             client.list_models_full()
 
 
-# -- Item 7: thinkingConfig passthrough ------------------------------------
+# -- thinkingConfig passthrough ------------------------------------
 
 
 class TestGeminiThinkingConfig:
@@ -1292,7 +1292,7 @@ class TestGeminiThinkingConfig:
         assert "thinkingConfig" not in gc
 
 
-# -- Item 8: safetySettings passthrough ------------------------------------
+# -- safetySettings passthrough ------------------------------------
 
 
 class TestGeminiSafetySettings:
@@ -1348,7 +1348,7 @@ class TestGeminiSafetySettings:
         assert "safetySettings" not in gc
 
 
-# -- Item 9: store passthrough ---------------------------------------------
+# -- store passthrough ---------------------------------------------
 
 
 class TestGeminiStore:
@@ -1392,7 +1392,7 @@ class TestGeminiStore:
         assert "store" not in payload
 
 
-# -- Item 10: Google Search grounding tool passthrough ---------------------
+# -- Google Search grounding tool passthrough ---------------------
 
 
 class TestGeminiGoogleSearchGrounding:
@@ -1513,7 +1513,85 @@ def test_tools_to_gemini_keeps_supported_keys():
     assert p["properties"]["kids"]["items"] == {"type": "string"}
 
 
-class TestPaginationMultiPage:
+def test_tools_to_gemini_treats_properties_keys_as_names():
+    """The properties value is a NAME map, not a schema object: its
+    keys are property names (a parameter named additionalProperties or
+    oneOf is legal and rides whole); the strip/compose faces fire on
+    schema objects only."""
+    from llmkit.providers.gemini.convert import _tools_to_gemini
+    from llmkit.types import Tool
+
+    t = Tool(
+        name="tricky",
+        description="property names collide with schema metadata",
+        parameters={
+            "type": "object",
+            "properties": {
+                "additionalProperties": {"type": "string"},
+                "oneOf": {"type": "integer"},
+                "patternProperties": {
+                    "type": "object",
+                    "properties": {
+                        "$schema": {"type": "string"},
+                    },
+                    "additionalProperties": False,
+                },
+            },
+        },
+    )
+    decl = _tools_to_gemini([t])["functionDeclarations"][0]
+    props = decl["parameters"]["properties"]
+    # colliding NAMES ride whole
+    assert props["additionalProperties"] == {"type": "string"}
+    assert props["oneOf"] == {"type": "integer"}
+    # the VALUE walks as a schema: its own metadata keys strip,
+    # its nested names stay verbatim
+    assert props["patternProperties"]["type"] == "object"
+    assert props["patternProperties"]["properties"] == {
+        "$schema": {"type": "string"},
+    }
+    assert "additionalProperties" not in props["patternProperties"]
+
+
+def test_tools_to_gemini_law_positions():
+    """The sanitize law's positions: data-value keys ride verbatim
+    whatever their shape (a composition-shaped default is legal
+    data); a composition key on a property VALUE refuses typed;
+    $defs strips as boundary metadata; dependentSchemas refuses as
+    semantic composition."""
+    from llmkit import LLMKitRequestError
+    from llmkit.providers.gemini.convert import _tools_to_gemini
+    from llmkit.types import Tool
+
+    t = Tool(
+        name="positions",
+        description="law position faces",
+        parameters={
+            "type": "object",
+            "properties": {
+                "mode": {
+                    "type": "object",
+                    "default": {"oneOf": 1},
+                    "$defs": {"x": {"type": "string"}},
+                },
+            },
+        },
+    )
+    mode = _tools_to_gemini([t])["functionDeclarations"][0][
+        "parameters"]["properties"]["mode"]
+    # data values ride verbatim; $defs strips
+    assert mode["default"] == {"oneOf": 1}
+    assert "$defs" not in mode
+
+    with pytest.raises(LLMKitRequestError, match="anyOf"):
+        _tools_to_gemini([Tool(
+            name="bad-compose", description="d",
+            parameters={"type": "object",
+                        "properties": {"x": {"anyOf": []}}})])
+    with pytest.raises(LLMKitRequestError, match="dependentSchemas"):
+        _tools_to_gemini([Tool(
+            name="bad-dep", description="d",
+            parameters={"type": "object", "dependentSchemas": {}})])
     """The pagination URL is rebuilt per page,
     so it ALWAYS takes '?' -- the old sep check inspected the previous
     url, breaking page 2+ of any three-page catalog."""
@@ -1571,6 +1649,30 @@ def test_gemini_listing_malformed_body_raises_typed_error():
         LLMKitProviderError, match="Expected a JSON object response"
     ):
         client.list_models_full()
+
+
+def test_gemini_listing_skips_one_malformed_entry(caplog):
+    """One malformed entry -- a bad field type or a non-object row --
+    skips alone under a WARNING naming the defect; the walk
+    continues and the listing keeps its whole healthy face."""
+    import logging
+    client = _make_provider()
+    pages = [_mock_response(200, {"models": [
+        {"name": "models/good-a", "inputTokenLimit": 1,
+         "supportedGenerationMethods": ["generateContent"]},
+        "oops",
+        {"name": 123},
+        {"name": "models/good-b", "inputTokenLimit": 2,
+         "supportedGenerationMethods": ["generateContent"]},
+    ]})]
+    client._transport._client = MagicMock()
+    client._transport._client.get.side_effect = pages
+    with caplog.at_level(logging.WARNING, logger="llmkit.providers.gemini"):
+        infos = client.list_models_full()
+    assert [m.id for m in infos] == ["good-a", "good-b"]
+    assert any(
+        "skipped a malformed entry" in r.message for r in caplog.records
+    )
 
 
 def test_gemini_embed_refuses_a_direct_input_type():

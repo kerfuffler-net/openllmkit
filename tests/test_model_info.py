@@ -223,6 +223,20 @@ class TestSchemaValidation:
         with pytest.raises(LLMKitConfigurationError, match="broken and cannot load"):
             lookup.lookup("gpt-4")
 
+    def test_stale_audio_key_refuses_at_load(self, monkeypatch):
+        """The hard split removed the shared "audio" key: a consumer
+        file still carrying it refuses LOUD at load (the pinned
+        vocabulary names the known set) -- it never rides inert."""
+        monkeypatch.setattr(
+            "llmkit.model_info.Path.read_text",
+            lambda self, encoding="utf-8": _valid_data(
+                {"gpt-4": {"capabilities": {"audio": True}}}
+            ),
+        )
+        lookup = ModelInfoLookup("openai")
+        with pytest.raises(LLMKitConfigurationError, match="broken and cannot load"):
+            lookup.lookup("gpt-4")
+
     def test_pricing_not_dict_rejected(self, monkeypatch):
         """Pricing value is a number instead of dict -> loud load failure."""
         monkeypatch.setattr(
@@ -486,8 +500,9 @@ class TestModelInfoPostInit:
             id="test", provider="openai", capabilities={"vision": True}
         )
         assert info.capabilities["vision"] is True
-        # Other keys still default to False
-        assert info.capabilities["audio"] is False
+        # Other keys still default to False (the audio doors split in two)
+        assert info.capabilities["audio_transcribe"] is False
+        assert info.capabilities["audio_speak"] is False
 
     def test_pricing_field_default_none(self):
         """pricing defaults to None when not provided."""
@@ -679,18 +694,18 @@ class TestCapabilityLadder:
                 },
                 "defaults": {"completion": True},
                 "families": [
-                    {"prefix": "my", "capabilities": {"audio": True}},
+                    {"prefix": "my", "capabilities": {"audio_transcribe": True}},
                 ],
             },
         )
         caps = lookup.capabilities_for("my-model")
         # Exact entry's capabilities block wins: vision=True (from entry),
         # completion=True (from defaults, absent in entry).
-        # The prefix row's audio=True must NOT appear (exact entry wins
-        # over prefix rows).
+        # The prefix row's audio_transcribe=True must NOT appear (exact
+        # entry wins over prefix rows).
         assert caps["vision"] is True
         assert caps["completion"] is True
-        assert caps.get("audio") is not True
+        assert caps.get("audio_transcribe") is not True
 
     def test_prefix_overlay_on_defaults(self, monkeypatch):
         """A non-complete prefix row overlays on defaults."""
@@ -722,14 +737,14 @@ class TestCapabilityLadder:
                 "models": {},
                 "defaults": {"completion": True, "tool_use": True},
                 "families": [
-                    {"prefix": "whisper", "capabilities": {"audio": True, "completion": False}, "complete": True},
+                    {"prefix": "whisper", "capabilities": {"audio_transcribe": True, "completion": False}, "complete": True},
                 ],
             },
         )
         caps = lookup.capabilities_for("whisper-1")
         # Complete: exactly the row's caps. tool_use (from defaults) is
         # NOT present -- explicit-clear semantics.
-        assert caps["audio"] is True
+        assert caps["audio_transcribe"] is True
         assert caps["completion"] is False
         assert "tool_use" not in caps
 
@@ -782,14 +797,14 @@ class TestCapabilityLadder:
                 "defaults": {"completion": True},
                 "families": [
                     {"prefix": "my", "capabilities": {"vision": True}},
-                    {"prefix": "my", "capabilities": {"audio": True}},
+                    {"prefix": "my", "capabilities": {"audio_transcribe": True}},
                 ],
             },
         )
         caps = lookup.capabilities_for("my-model")
         # First row wins: vision=True, audio NOT present (no merge).
         assert caps["vision"] is True
-        assert caps.get("audio") is not True
+        assert caps.get("audio_transcribe") is not True
 
     def test_schema_1_rejected(self, monkeypatch, tmp_path):
         """Schema 1 files (no defaults block) are rejected: empty cache."""
@@ -1037,12 +1052,12 @@ class TestErrorTaxonomy:
 # ---------------------------------------------------------------------------
 
 
-def test_m27_boundary_chars_single_source():
+def test_boundary_chars_single_source():
     from llmkit.model_info_parse import PREFIX_BOUNDARY_CHARS
     assert PREFIX_BOUNDARY_CHARS == frozenset("-./:")
 
 
-def test_m27_reasoning_prefix_boundary_still_correct():
+def test_reasoning_prefix_boundary_still_correct():
     from llmkit.providers.openai.convert import _is_reasoning_model
 
     assert _is_reasoning_model("o3") is True
@@ -1338,7 +1353,7 @@ class TestResolveLadderOrder:
         # llmkit.model_info.Path.read_text is module-wide and
         # would intercept ConsumerModelData's own file read -- the
         # consumer table would silently hold the BUNDLED fake
-        # data instead of its real file (the batch run caught it:
+        # data instead of its real file (the pinning run caught it:
         # exact missed, the ladder fell to bundled-family).
         cfile = tmp_path / "consumer.json"
         cfile.write_text(_valid_data(

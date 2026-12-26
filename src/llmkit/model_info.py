@@ -46,6 +46,7 @@ import json
 import threading
 from pathlib import Path
 
+from llmkit.errors import LLMKitConfigurationError
 from llmkit.model_catalog import (
     FAMILY_ROW,
     MODEL_ROW,
@@ -65,9 +66,11 @@ _MACHINERY_REEXPORTS = (
 from llmkit.model_info_parse import (
     CAPABILITY_FIELDS,
     SCHEMA_VERSION,
+    SOURCE_BUNDLED_ROW,
     ModelInfo,
     ModelPricing,
     longest_prefix_match,
+    private_info_copy,
 )
 
 # The tests' patch faces: a monkeypatch on
@@ -104,20 +107,60 @@ _DATA_KEY_ALIASES: dict[str, str] = {
 }
 
 
-def get_lookup(provider: str) -> "ModelInfoLookup":
+def _refuse_unknown_provider_key(provider: str, allow_unknown: bool) -> None:
+    """The model-data door is registry-shaped (spec 107): an unknown
+    STRING key refuses typed instead of reading as an empty catalog
+    (a typo must be loud). Deliberately tolerated: a swapped provider
+    whose ``provider_key`` is not a string (a test double riding
+    provider routing) -- that shape was never a data-door caller and
+    other layers type it; and ``allow_unknown`` (the ladder
+    machinery's compose path, whose completion-never-fails law owns
+    the silent-elsewhere face). The registry read is lazy and
+    deferential: an unreadable registry (import cycles, bare test
+    harnesses) reads as registered."""
+    if allow_unknown or not isinstance(provider, str):
+        return
+    try:
+        from llmkit.providers import _populate_registry, PROVIDER_REGISTRY
+    except Exception:
+        return
+    try:
+        if not PROVIDER_REGISTRY:
+            _populate_registry()
+    except Exception:
+        return
+    if provider in PROVIDER_REGISTRY:
+        return
+    raise LLMKitConfigurationError(
+        f"unknown provider {provider!r}: no model-data door exists for "
+        "it. Fix the provider key or register the provider.")
+
+
+def get_lookup(
+    provider: str, *, allow_unknown: bool = False,
+) -> "ModelInfoLookup":
     """The process-wide ModelInfoLookup singleton for *provider*.
 
     One instance per provider key: the bundled JSON is read and parsed
     exactly once (per provider, per process) and shared by every
     consumer -- the capability ladder, billing-code checks, pricing
     aggregation, context-window lookups, prefix sets. Lock-guarded so
-    concurrent first access builds exactly one instance.
+    concurrent first access builds exactly one instance. An
+    unregistered provider key refuses typed
+    (``LLMKitConfigurationError``): the door cannot conjure data for
+    a key no registered provider claims (direct ``ModelInfoLookup``
+    construction stays the test-double face). The ladder machinery
+    and the cap engine pass ``allow_unknown=True``: their
+    silent-elsewhere faces (the completion-never-fails fallback, the
+    resolver's no-rows conversion, the fallthrough cap) own the
+    tolerance.
 
     Aliased wire keys (``_DATA_KEY_ALIASES``) resolve to their bundle
     provider before the cache consult, so the alias target's instance
     is shared, never duplicated.
     """
     bundle_key = _DATA_KEY_ALIASES.get(provider, provider)
+    _refuse_unknown_provider_key(provider, allow_unknown)
     lookup = _lookups.get(bundle_key)
     if lookup is not None:
         return lookup
@@ -136,6 +179,19 @@ def bundled_model_ids(provider: str) -> list[str]:
     """Sorted ids of the provider's bundled rows (the honest ID list for a
     provider with no live listing). Sanctioned bundle-level door."""
     return sorted({m.id for m in get_lookup(provider).iter_models()})
+
+
+def bundled_model_row(provider: str, model_id: str) -> "ModelInfo | None":
+    """The provider's bundled exact row for *model_id* (the sanctioned
+    bundle-level door for a per-model fact read outside the ladder).
+
+    Sanctioned for readers that must grade ONE model's capabilities
+    from the bundle without the live ladder (the capability pre-flight's
+    bundled-verification rung: a provider with no live listing API).
+    Returns ``None`` when the bundle holds no row for the model --
+    nothing to verify from.
+    """
+    return get_lookup(provider).lookup(model_id)
 
 
 def bundled_prefix_matches(provider: str, prefix: str, model_id: str) -> bool:
@@ -171,8 +227,11 @@ __all__ = [
     "get_lookup",
     "billing_vocabulary",
     "bundled_model_ids",
+    "bundled_model_row",
     "bundled_prefix_matches",
     "FAMILY_ROW",
     "MODEL_ROW",
+    "SOURCE_BUNDLED_ROW",
     "longest_prefix_match",
+    "private_info_copy",
 ]

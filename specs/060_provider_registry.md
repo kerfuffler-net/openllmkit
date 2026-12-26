@@ -94,7 +94,7 @@ LLMClient.complete("ollama/llava", ...)
 - `build_provider(key, **config)`: real providers constructed with
   `**config`; stubs take nothing (stub detection runs through the
   frozen `ProviderCapabilities` declaration: `capabilities_of(cls).stub`
-  -- imported from `llmkit.provider`). Unknown key ->
+  -- imported from `llmkit.capabilities`). Unknown key ->
   `LLMKitConfigurationError` listing the known set (never a silent
   default).
 - `list_providers() -> list[dict]`: the registry-snapshot API. Returns a

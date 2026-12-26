@@ -6,13 +6,17 @@ openai-responses (the Responses wire, spec 116), the Mock
 `LLMProvider` ABC. The canonical model-metadata shape and the
 `format_schema` contract are shared; everything else is
 provider-specific. The seam itself -- how to add a provider, the
-registry, named instances -- is spec 060; this spec holds the
-per-provider details for Ollama, Anthropic, and OpenAI (Gemini:
-spec 103; Mock: spec 099; vLLM: spec 112; openai-responses:
-spec 116; ONNX: spec 106). The Anthropic
-whole-provider detail lives in its central spec --
-[111 -- Anthropic Provider](111_anthropic_provider.md); the
-section below keeps the seam-level summary and points there.
+registry, named instances -- is spec 060; each shipping
+provider's whole-provider detail rides its central spec --
+[099 -- Mock Provider](099_mock_provider.md),
+[103 -- Gemini Provider](103_gemini_provider.md),
+[106 -- ONNX Provider](106_onnx_provider.md),
+[111 -- Anthropic Provider](111_anthropic_provider.md),
+[112 -- vLLM Provider](112_vllm_provider.md),
+[113 -- Ollama Provider](113_ollama_provider.md),
+[115 -- OpenAI Provider](115_openai_provider.md),
+[116 -- OpenAI Responses Provider](116_openai_responses_provider.md)
+-- and the seam-level summaries below point there.
 
 For model metadata, the `list_models_full()` method returns
 `ModelInfo` records per the canonical shape defined in
@@ -62,39 +66,40 @@ max_tokens replaces it").
 
 ## `ollama` -- `OllamaProvider`
 
-- **Endpoints:** `/api/chat`, `/api/embed`, `/api/tags`, and
-  `POST /api/show` (the single-model metadata fetch: one targeted
-  `POST` per model id, used by `fetch_model_info` for the resolution
-  ladder and by `list_models_full()`'s fan-out; never `list_models`'s
-  single `/api/tags` call).
-- **Env:** `OLLAMA_BASE_URL` (default `http://localhost:11434`).
-- **Capabilities:** `complete` (chat), `embed`, `list_models`.
-- **Notes:** Internally maps the canonical `Message` list to Ollama's
-  `{"role": "user", "content": "...", "images": [...]}` shape.
-  `format_schema` maps onto Ollama's `format` field's two real wire
-  semantics (spec 105): `strict=True` -> the schema dict (grammar-
-  enforced), `strict=False` / a plain dict -> the loose `"json"`
-  free-form mode. On a Cloud model (the live ``model:cloud`` tag
-  convention; the older ``-cloud`` id suffix is a legacy fallback)
-  `format_schema` is gated at the provider boundary: the gate runs
-  at the top of all four complete/stream variants, first statement
-  (gate beats any later error) -- the sync variants call the sync
-  gate, the async twins the async twin gate whose live step rides
-  a worker thread; capability is PER-MODEL via the resolution
-  ladder's live step / the bundled rows (spec 110), and the
+> Whole-provider detail (the native NDJSON wire, the preflight gate
+> family, tools/streaming, errors, the /api/show fan-out,
+> exact_tokens) lives in
+> [113 -- Ollama Provider](113_ollama_provider.md) -- the central
+> home. The seam summary stays here.
+
+- **Endpoints:** `/api/chat`, `/api/embed`, `/api/tags`,
+  `/api/generate` (the exact_tokens probe), and `POST /api/show`
+  (the single-model metadata fetch, used by `fetch_model_info` for
+  the resolution ladder and by `list_models_full()`'s fan-out;
+  never `list_models`'s single `/api/tags` call).
+- **Env:** `OLLAMA_BASE_URL` (default `http://localhost:11434`),
+  `OLLAMA_API_KEY` (optional Bearer; unset = unauthenticated),
+  `OLLAMA_SHOW_CONCURRENCY` (the listing fan-out's worker width).
+- **Capabilities:** `complete` (chat), `embed`, `list_models`
+  (+ `list_models_full`); `supports_model_info_fetch=True`,
+  `supports_model_list=True`; `reasoning=True` and
+  `reasoning_text=True` at the class (Ollama serves thinking text;
+  per-model truth is data).
+- **The cloud gate:** on a Cloud model (`model:cloud`, the live
+  convention; the older `-cloud` suffix the legacy fallback),
+  `format_schema` is gated at the provider boundary, first
+  statement across all four complete/stream variants
+  (omission-proof via the preflight family); capability is
+  PER-MODEL via the ladder + the bundled rows, and the
   `structured_output=True` per-call override is the consumer's
-  tested assertion. See
-  [105 -- Structured Outputs](105_structured_outputs.md).
-- **Embeddings:** uses `/api/embed` with `input: list[str]` (batch).
-- **Streaming-with-tools:** supported. Ollama's `complete_stream()`
-  accepts `tools=` and `tool_choice=` and forwards them to the API.
-  Live testing on Qwen 3.6 and Kimi K2.7 cloud
-  showed Ollama writes tool calls as text deltas rather than
-  structured `ToolCall` events in `StreamChunk`. Structured tool
-  call extraction is a model-level behavior, not a code-level error.
-  `tool_choice` is forwarded via `_build_chat_payload` and honors
-  the same OpenAI-compatible shapes (`auto`, `none`, `required`,
-  `{"type": "function", ...}`).
+  tested assertion. See [105 -- Structured Outputs](105_structured_outputs.md).
+- **Embedding:** `/api/embed` with `input` as a batch (the
+  vectors law, spec 050's face).
+- **Streaming-with-tools:** supported, with the stated model
+  caveat: Ollama writes tool calls as text deltas (a model-level
+  behavior, not a code error); `tool_choice` rides the
+  OpenAI-compatible shapes (`auto`, `none`, `required`, the
+  function object) via `_build_chat_payload`.
 
 ## `anthropic` -- `AnthropicProvider`
 
@@ -223,67 +228,34 @@ metadata on demand: `supports_model_info_fetch` (a
 
 ## `openai` -- `OpenAIProvider`
 
-- **Endpoint:** `POST https://api.openai.com/v1/chat/completions`,
-  `POST https://api.openai.com/v1/embeddings`,
-  `GET https://api.openai.com/v1/models`.
-- **Env:** `OPENAI_API_KEY` (required), `OPENAI_BASE_URL` (optional,
-  default `https://api.openai.com`).
+> Whole-provider detail (endpoints/auth, translation, payload law,
+> tool calling, the reasoning degrade, structured outputs, errors,
+> listing, streaming, embeddings, exact_tokens) lives in
+> [115 -- OpenAI Provider](115_openai_provider.md) -- the central
+> home. The seam summary stays here.
+
+- **Endpoints:** `POST /v1/chat/completions`,
+  `POST /v1/embeddings`, `GET /v1/models` on `api.openai.com`.
+- **Env:** `OPENAI_API_KEY` (required), `OPENAI_BASE_URL`
+  (optional, default `https://api.openai.com`).
 - **Headers:** `Authorization: Bearer <api_key>`,
   `content-type: application/json`, optional `OpenAI-Organization`.
-- **Capabilities:** `complete` (chat + vision), `embed`, `list_models`.
-  Capability inference is **not hardcoded** in the provider:
-  OpenAI's `/v1/models` is sparse, so its translate returns only the
-  fields the API declares and the client's `resolve()` fills the rest
-  from `data/openai_models.json` -- exact row first, then the
-  ordered family list, then `defaults` (spec 050). A
-  new OpenAI family (gpt-4.1-2025-08-05, whatever's next) is a
-  DATA edit, not a code edit. OpenAI's chat endpoints all support
-  function calling (`tool_use`) and JSON mode (`structured_output`)
-  via the `defaults` block; reasoning models (a reasoning field
-  on the resolved row, spec 050 -- whatever families the data names)
-  support
-  `thinking` and reject `max_tokens`. Legacy sampling parameters
-  (`temperature`, `top_p`) are fully supported. `top_k` is NOT
-  supported by OpenAI and is rejected with a typed
-  `LLMKitConfigurationError` rather than silently
-  dropped.
-- **`format_schema` semantics:** three modes, in order of
-  strictness:
-  1. ``ResponseSchema(strict=True)``:
-     translates to
-     ``response_format={"type": "json_schema",
-     "json_schema": {"name": ..., "schema": ...,
-     "strict": true}}``. llmkit injects
-     ``additionalProperties: false`` client-side on every object
-     (the shared spec 093 walker -- OpenAI's strict-mode
-     requirement). This is
-     the canonical, contractually-binding structured-output
-     mode.
-  2. ``ResponseSchema(strict=False)`` (or a plain dict -- a dict
-     IS the raw schema body, always non-strict; no magic-key
-     extraction): translates to
-     ``response_format={"type": "json_object"}`` -- the simple
-     JSON-mode response_format. The schema body is NOT sent to
-     OpenAI in non-strict mode; the model returns valid JSON
-     but the library does not validate it against the supplied
-     schema. (The implementation uses json_object for non-strict because
-     OpenAI's json_schema mode only supports strict=True.)
-  3. ``format_schema={"type": "json_object"}``: the dict is a
-     raw non-strict schema body (as in mode 2); for OpenAI the
-     outcome is the simple JSON-mode response_format, and the
-     schema body is not sent.
-- **Translation:**
-  - System/user/assistant messages map directly (OpenAI uses the
-    same role taxonomy as our canonical ``Message``).
-  - ``TextBlock`` maps to ``{"type": "text", "text": ...}``.
-  - ``ImageBlock`` maps to OpenAI's ``{"type": "image_url",
-    "image_url": {"url": "data:<media_type>;base64,..."}}``.
-- **Response:** first choice's message content as ``text``;
-  ``finish_reason`` from the choice; ``usage`` mapped into the
-  canonical shape (``input_tokens`` / ``output_tokens`` plus the
-  extended fields -- ``cached_input_tokens``,
-  ``cache_creation_input_tokens``, ``reasoning_tokens`` -- from
-  the provider's token-detail blocks when present).
+- **Capabilities:** `complete` (chat + vision), `embed`,
+  `list_models`. Capability inference is **not hardcoded** in the
+  provider: OpenAI's `/v1/models` is sparse, so its translate
+  returns only the fields the API declares and the client's
+  `resolve()` fills the rest from `data/openai_models.json` --
+  exact row first, then the ordered family list, then `defaults`
+  (spec 050). A new OpenAI family is a DATA edit in the catalog
+  (the tokenizer routing tuple is the one code face -- 115).
+  Reasoning models ride the reasoning effort and reject
+  `max_tokens` (the text ask degrades -- 115); legacy sampling
+  (`temperature`, `top_p`) is fully supported; `top_k` refuses
+  typed (`LLMKitRequestError`).
+- **Family base:** the Responses-wire provider
+  (`openai-responses`, spec 116) SUBCLASSES this provider; vLLM
+  (112) honors the same OpenAI-compatible grammar through its own
+  identity. Wire changes here are family changes.
 
 ## Error mapping
 
@@ -338,18 +310,6 @@ Provider-specific overrides:
   "Gemini"). The override also maps prompt-safety blocks
   (`promptFeedback.blockReason`) to `LLMKitProviderError` ("prompt
   blocked: ...").
-
-### `_is_reasoning_model` and `max_completion_tokens` (OpenAI)
-
-OpenAI reasoning models (the resolved row's reasoning field,
-see the OpenAI capabilities section) reject the legacy
-`max_tokens` parameter name with a 400. The OpenAI payload builder reads the resolved row to detect these
-models (never the bundle) and sends
-`max_completion_tokens` instead of `max_tokens`. Non-reasoning
-models (GPT-4o, GPT-4, etc.) accept `max_tokens` as before.
-See `src/llmkit/providers/openai/convert.py` for the model pattern
-list.
-
 
 ## `onnx` -- `OnnxProvider`
 

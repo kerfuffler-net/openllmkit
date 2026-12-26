@@ -106,8 +106,10 @@ drives the same lifted-`max_tokens` discipline.
 
 - **format_schema:** strict -> native
   `output_config.format` (json_schema) on structured-output-
-  capable models, fail-closed `LLMKitConfigurationError` on
-  models the resolved row marks unsupported; non-strict -> the
+  capable models, fail-closed `LLMKitNotSupportedError` on
+  models the resolved row marks unsupported (the `model gate`;
+  `LLMKitConfigurationError` is a sibling refusal, not the raised
+  type); non-strict -> the
   best-effort system-prompt nudge. Client-side schema validation
   against the documented support list fires first (fail loud,
   naming the offending key); `additionalProperties: false` is

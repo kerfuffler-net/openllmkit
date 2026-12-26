@@ -2,12 +2,14 @@
 
 Covers the broken-install contract (module exists, import
 fails -> stub + WARNING, remaining providers continue) and the
-instantiation crash / stub-reason reporting fixed in 0.8.1.
+stub construction faces (the key-before-super order, the reason
+reporting).
 """
 
 from __future__ import annotations
 
 from llmkit.capabilities import capabilities_of
+from llmkit.errors import LLMKitError, LLMKitUnavailableError
 
 from contextlib import contextmanager
 from unittest.mock import patch
@@ -25,9 +27,8 @@ from llmkit.providers.stub import StubProvider
 
 class TestStubProvider:
     def test_instantiation_does_not_crash(self):
-        # Regression: the base-class provider_key guard fired before
-        # the stub assigned its key, so every StubProvider() raised
-        # ValueError. Now the key is set before super().__init__().
+        # Mechanics: provider_key assigns BEFORE super().__init__() --
+        # the base constructor requires a non-empty key.
         stub = StubProvider(key="broken", reason="import failed: boom")
         assert stub.provider_key == "broken"
         assert stub._reason == "import failed: boom"
@@ -68,13 +69,15 @@ class TestStubProvider:
         with pytest.raises(NotImplementedError, match="broken"):
             next(gen)
 
-    def test_stub_not_an_llmkit_error(self):
-        # NotImplementedError is the documented stub surface; it is
-        # intentionally NOT an LLMKitError (the provider is unimplemented,
-        # not a provider-call failure).
+    def test_stub_unavailable_error_two_parent_contract(self):
+        # The documented two-parent contract: LLMKitUnavailableError
+        # subclasses BOTH LLMKitError (catch-the-base) and
+        # NotImplementedError (the "not implemented yet" pin face).
         stub = StubProvider(key="broken", reason="r")
-        with pytest.raises(NotImplementedError):
+        with pytest.raises(LLMKitUnavailableError) as exc_info:
             stub.complete()
+        assert isinstance(exc_info.value, LLMKitError)
+        assert isinstance(exc_info.value, NotImplementedError)
 
 
 class TestRegistryPopulation:
@@ -146,9 +149,9 @@ class TestRegistryPopulation:
 
 class TestListProviders:
     def test_stub_reason_reported_not_none(self):
-        # Regression: list_providers read _reason off the class, which
-        # never had it (it was an instance attr), so every stub reported
-        # reason=None.
+        # list_providers reads the reason off the CLASS slot (it never
+        # instantiates), so the pre-bound class fact is what a
+        # registry reader sees.
         entry_cls = _make_stub_class("fake", reason="import failed: boom")
         entries = {e["key"]: e for e in _snapshot_with(entry_cls, "fake")}
         assert entries["fake"]["is_stub"] is True

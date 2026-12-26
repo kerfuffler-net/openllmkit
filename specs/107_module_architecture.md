@@ -51,7 +51,10 @@ model_info_parse`): `ModelInfoLookup`, its one-era `_Loaded` record,
 data-path confinement, the load policy
 (absent/corrupt/refuse-degrade), and the stub-declared no-bundle
 degrade probe; `llmkit.model_info` is the sealed public face that
-re-exports the names. The client owns the resolved-row cache and
+re-exports the names. The `get_lookup` door is registry-shaped: an
+unregistered provider key refuses typed (a typo'd key cannot read
+as an empty catalog); direct `ModelInfoLookup` construction stays
+the test-double face. The client owns the resolved-row cache and
 composes model facts through the one ladder (spec 050). The provider
 keeps only transport-level memoization of its live listing
 (`_models_full_cache`) and the default `list_models` /
@@ -94,7 +97,8 @@ supply preflight and one frozen `StreamHooks` value (open_stream, http_error, ev
 The client-side orchestration, one home:
 
 - Frozen op dataclasses: `_CompleteOp`, `_EmbedOp`,
-  `_EmbedImagesOp`, `_TranscribeOp`, `_SpeakOp` (call state, no
+  `_EmbedImagesOp`, `_TranscribeOp`, `_SpeakOp`, `_GenerateImageOp`
+  (call state, no
   lambdas, no reflection).
 - Engines: `_execute_complete_sync/_async` (retry loop +
   success-after-retry log + usage recorded exactly once after the
@@ -102,7 +106,8 @@ The client-side orchestration, one home:
   `_execute_embed_images_sync/_async` and
   `_execute_transcribe_sync/_async` (deterministic local routes:
   resolve + delegate, no retry loop),
-  `_execute_complete_stream_sync/_async` (eager part at the call;
+  `_execute_generate_image_sync/_async` (the gemini/network media
+  door, one typed call), `_execute_complete_stream_sync/_async` (eager part at the call;
   first-chunk retry, spec-096 session policy, clean-exit-only
   usage recording; generator passthrough, no buffering).
 
@@ -210,7 +215,8 @@ Besides the `_do_*`/`_aop_*` seams and the `_http_error`/
   `cli_commands/` the subcommand handlers (`info`, `run`, `chat`);
   `cli_parser.py` the flag parser, `cli_state.py` the session state,
   `cli_bench.py` the bench command (handed the client builder, never
-  imports `cli.py`).
+  imports `cli.py`; the byte-stable re-export seal over the
+  `llmkit.bench` package split: planning, pricing, reports, runs).
 - `cli_helpers/` -- per-slice CLI behavior modules (capability
   checks, `cli_call` error handling, `complete` payload/stream
   runners, `images`, `audio`, `model_parsing`, `output`, `repl`,
@@ -247,7 +253,8 @@ the ReadTimeout mapping, `truncated_final_chunk`), `reasoning.py`
 validation), `schema_utils.py` (the shared schema walker),
 `pricing.py`, `retry.py`, `provider_billing.py`, `messages.py`,
 `types.py`, `constants.py`, `diagnostics.py` (logging), `errors.py`;
-providers under `providers/` (packages for anthropic/openai/ollama/gemini/mock and onnx; `stub.py` for
+providers under `providers/` (packages for anthropic/openai/ollama/gemini/mock and onnx; `openai_responses` for the
+Responses wire; `stub.py` for
 the other test double).
 
 ## Shape notes

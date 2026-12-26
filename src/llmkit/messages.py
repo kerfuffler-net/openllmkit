@@ -37,13 +37,13 @@ Example::
 from __future__ import annotations
 
 import difflib
-import json
 from dataclasses import dataclass
 from enum import Enum
 from typing import Union, Any, get_args
 from collections.abc import Sequence as _AbcSequence
 
 from llmkit.errors import LLMKitRequestError
+from llmkit.wire_validation import _json_payload_raises, _non_string_keys
 
 
 class Role(str, Enum):
@@ -77,6 +77,20 @@ class ImageBlock:
 
     data: bytes
     media_type: str = "image/png"
+
+
+@dataclass
+class AudioBlock:
+    """Audio content block, carried as raw bytes.
+
+    Providers translate to their native audio shape (the inlineData
+    face rides the same base64 shape as images; the mime carries the
+    container and the rate: audio/wav, audio/mpeg,
+    audio/L16;codec=pcm;rate=24000).
+    """
+
+    data: bytes
+    media_type: str = "audio/wav"
 
 
 @dataclass
@@ -114,56 +128,10 @@ class ToolResultBlock:
     is_error: bool = False
 
 
-ContentBlock = Union[TextBlock, ImageBlock, ToolUseBlock, ToolResultBlock]
+ContentBlock = Union[TextBlock, ImageBlock, AudioBlock, ToolUseBlock, ToolResultBlock]
 # The runtime isinstance tuple is DERIVED from the Union, so adding a block type
 # is one edit (the Union) and the boundary check cannot silently reject it.
 _CONTENT_BLOCK_TYPES: tuple[type, ...] = get_args(ContentBlock)
-
-
-_KEYS_WALK_MAX_DEPTH = 100
-
-
-def _non_string_keys(obj: Any, _depth: int = 0) -> bool:
-    """True when any dict in *obj* -- at any nesting depth -- carries
-    a non-string key: json.dumps silently coerces nested keys to the
-    string spelling on the wire and serializes tuples as arrays, so
-    a top-level-only dict/list walk would let the wire payload
-    differ from the caller's intent.
-
-    Depth-bounded like the schema walk: a payload nested deeper
-    than :data:`_KEYS_WALK_MAX_DEPTH` -- including a self-referential
-    chain -- raises :class:`LLMKitRequestError` at the gate instead
-    of surfacing bare RecursionError from the walk itself."""
-    if _depth > _KEYS_WALK_MAX_DEPTH:
-        raise LLMKitRequestError(
-            "nested payload exceeds the string-key walk depth "
-            f"({_KEYS_WALK_MAX_DEPTH}); it may be cyclic or "
-            "pathologically deep"
-        )
-    if isinstance(obj, dict):
-        if any(not isinstance(k, str) for k in obj):
-            return True
-        return any(_non_string_keys(v, _depth + 1) for v in obj.values())
-    if isinstance(obj, (list, tuple)):
-        return any(_non_string_keys(v, _depth + 1) for v in obj)
-    return False
-
-
-def _json_payload_raises(obj: Any, message: str) -> None:
-    """Refuse a payload that cannot ride ``json.dumps`` -- a
-    non-serializable leaf or, on pathologically deep (cyclic)
-    nesting, an uncaught ``RecursionError`` -- as the caller's typed
-    error. The one home for the boundary gate: the wire dumps tool
-    parameters, tool-use input, and provider_data verbatim, so an
-    unserializable leaf must fail here, not inside a provider's
-    builder. The except pair catches unserializable leaves and
-    NaN/Infinity (``allow_nan=False``); ``RecursionError`` catches
-    the deep/cyclic face the pair misses (json.dumps lets it escape
-    untyped)."""
-    try:
-        json.dumps(obj, allow_nan=False)
-    except (TypeError, ValueError, RecursionError) as e:
-        raise LLMKitRequestError(f"{message} ({e})") from e
 
 
 def _validate_content(
@@ -228,25 +196,26 @@ def _validate_content(
         if not isinstance(block, _CONTENT_BLOCK_TYPES):
             raise LLMKitRequestError(
                 f"Message content[{i}] is {type(block).__name__}; "
-                f"expected TextBlock, ImageBlock, ToolUseBlock, or ToolResultBlock"
+                f"expected TextBlock, ImageBlock, AudioBlock, ToolUseBlock, or ToolResultBlock"
             )
         # Field-content check at the boundary. Providers
-        # base64-encode ImageBlock.data directly (Ollama's converter does
-        # ``b64encode(b.data)``), so a non-bytes ``data`` (e.g. ``None``
-        # from a deserialized history) would crash with a raw
-        # TypeError deep in a provider. Fail here, at the API boundary,
-        # with the typed error, for every provider. One guarded branch:
-        # the data check fires before the media_type check.
-        if isinstance(block, ImageBlock):
+        # base64-encode ImageBlock/AudioBlock data directly (Ollama's
+        # converter does ``b64encode(b.data)``), so a non-bytes ``data``
+        # (e.g. ``None`` from a deserialized history) would crash with a
+        # raw TypeError deep in a provider. Fail here, at the API
+        # boundary, with the typed error, for every provider. One
+        # guarded branch: the data check fires before the media_type
+        # check.
+        if isinstance(block, (ImageBlock, AudioBlock)):
             if not isinstance(block.data, bytes):
                 raise LLMKitRequestError(
-                    f"Message content[{i}]: ImageBlock.data must be bytes "
-                    f"(got {type(block.data).__name__})"
+                    f"Message content[{i}]: {type(block).__name__}.data must "
+                    f"be bytes (got {type(block.data).__name__})"
                 )
             if not isinstance(block.media_type, str) or not block.media_type:
                 raise LLMKitRequestError(
-                    f"Message content[{i}]: ImageBlock.media_type must be a "
-                    f"non-empty string (got {block.media_type!r})"
+                    f"Message content[{i}]: {type(block).__name__}.media_type "
+                    f"must be a non-empty string (got {block.media_type!r})"
                 )
         # The other blocks' FIELD types get the
         # same boundary check (the ImageBlock fields above were
@@ -593,6 +562,7 @@ def validate_messages(messages: _AbcSequence[Message]) -> None:
 
 
 __all__ = [
+    "AudioBlock",
     "ContentBlock",
     "ImageBlock",
     "Message",

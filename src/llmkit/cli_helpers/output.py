@@ -4,8 +4,10 @@ These renderers return the rendered string(s); the CLI edge
 (``_cmd_complete`` / ``_cmd_embed``) prints them. The REPL keeps its own
 print-at-call-site behaviour (it's an interactive loop, not an edge),
 but its usage/timing status lines come from the shared
-``render_status_lines`` renderer here -- the status-line vocabulary has
-one home.
+``render_status_lines`` renderer here -- one home for the REPL's
+status lines and the non-streaming complete/embed faces (the
+streaming ``--stream`` face prints its own ``[usage: ...]`` /
+``[elapsed: ...]`` lines and stays outside this contract).
 
 The split into ``stdout`` / ``stderr`` strings preserves the existing
 pipeline-composability contract: response text goes to stdout, status
@@ -104,9 +106,13 @@ def render_vectors_table(
     texts: list[str], vectors: list[list[float]]
 ) -> str:
     """Render vectors as a compact human-readable table string. Long
-    texts are truncated; only the head of each vector is shown."""
+    texts are truncated; only the head of each vector is shown.
+
+    The zip is strict: a texts/vectors length mismatch raises
+    instead of silently truncating the pairing.
+    """
     lines: list[str] = []
-    for text, vec in zip(texts, vectors):
+    for text, vec in zip(texts, vectors, strict=True):
         text_repr = (
             text[:_TEXT_PREVIEW_CHARS] + "..."
             if len(text) > _TEXT_PREVIEW_MAX else text

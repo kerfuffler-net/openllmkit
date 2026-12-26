@@ -66,8 +66,8 @@ def _build_chat_payload(
       ToolChoice mode dispatch), with an options-dict fallback when
       no first-class tool_choice rides in
     - the reasoning resolution's ``think`` top-level field (first
-      class wins; options duplicates are dropped)
-    - first-class ``seed``/``stop`` overriding their options twins
+      class wins; with no first-class reasoning the options-borne
+      twin rides the top-level field in its place)
     - ``output_cap``/``max_tokens`` -> ``num_predict`` mapping with
       the options-chain precedence
     """
@@ -111,7 +111,20 @@ def _build_chat_payload(
         tool_choice = opts.pop("tool_choice", None)
     else:
         opts.pop("tool_choice", None)
-    opts.pop("think", None)
+    # `think` mirrors the tool_choice face: with no first-class
+    # reasoning, the options-borne twin rides the top-level field
+    # (bool-faced: a non-bool twin is a malformed option -- refuse
+    # typed, never an unvalidated value on the wire); with
+    # first-class reasoning set it is consumed (first-class wins).
+    # Either way the twin never survives into `options`.
+    if reasoning is None:
+        _think = opts.pop("think", None)
+        if _think is not None and not isinstance(_think, bool):
+            raise LLMKitRequestError(
+                f"options['think'] must be a bool; got "
+                f"{type(_think).__name__}")
+    else:
+        opts.pop("think", None)
     # First-class parameters override options (spec 104).
     if seed is not None:
         opts.pop("seed", None)
@@ -332,20 +345,16 @@ def _parse_stream_line(
             f"{type(message).__name__} (malformed envelope)",
         )
     # The Ollama /api/chat stream sends ``content`` as the
-    # delta since the previous chunk, NOT a cumulative
-    # snapshot. Cloud models with thinking
-    # (kimi, gemma4 cloud) emit many small
-    # deltas that are NOT prefix-extensions of
-    # one another; the previous
-    # ``full_text[len(prev_text):]`` math
-    # corrupted the output because Python
-    # negative-index slice semantics return the
-    # whole string when the slice is out of
-    # range. We now emit ``content`` directly
-    # as the delta. ``thinking`` is silently
-    # dropped -- surfacing it would change the
-    # public StreamChunk API; deferred to a
-    # future release.
+    # Delta semantics: ``content`` arrives as the delta since the
+    # previous chunk, NOT a cumulative snapshot. Cloud models with
+    # thinking (kimi, gemma4 cloud) emit many small deltas that are
+    # NOT prefix-extensions of one another, so the delta emitted is
+    # the raw ``content`` value itself -- never a prefix-extension
+    # computed from the previous text: an out-of-range slice would
+    # return the whole string. ``thinking`` rides
+    # StreamChunk.reasoning whenever include_reasoning is not False
+    # (the stream step's law); the chunk's text face carries
+    # content alone.
     #
     # Streaming-with-tools: Ollama sends complete
     # tool_calls in a single chunk (not
